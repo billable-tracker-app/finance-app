@@ -9,7 +9,7 @@ import Projections from './pages/Projections'
 import TaxContributions from './pages/TaxContributions'
 import Allocation from './pages/Allocation'
 import Paycheck from './pages/Paycheck'
-import BigLawComp from './pages/BigLawComp'
+
 import Portfolio from './pages/Portfolio'
 import Chat from './pages/Chat'
 import Settings from './pages/Settings'
@@ -28,7 +28,7 @@ export default function App() {
           <Route path="/allocation" element={<Allocation />} />
           <Route path="/paycheck" element={<Paycheck />} />
           <Route path="/portfolio" element={<Portfolio />} />
-          <Route path="/biglaw" element={<BigLawComp />} />
+
           <Route path="/chat" element={<Chat />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />

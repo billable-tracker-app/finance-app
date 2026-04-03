@@ -9,7 +9,7 @@ import {
   PieChart,
   Banknote,
   LineChart,
-  Scale,
+
   MessageCircle,
   Settings,
 } from 'lucide-react'
@@ -24,7 +24,7 @@ const NAV_ITEMS = [
   { to: '/allocation', label: 'Allocation', icon: PieChart },
   { to: '/portfolio', label: 'Portfolio', icon: LineChart },
   { to: '/paycheck', label: 'Paycheck', icon: Banknote },
-  { to: '/biglaw', label: 'BigLaw Comp', icon: Scale },
+
   { to: '/chat', label: 'AI Assistant', icon: MessageCircle },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]

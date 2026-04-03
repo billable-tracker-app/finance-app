@@ -5,3 +5,4 @@ build/
 *.icns
 .DS_Store
 .claude/
+src/pages/BigLawComp.tsx
