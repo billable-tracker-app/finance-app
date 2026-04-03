@@ -293,6 +293,33 @@ ipcMain.handle('fetch-wallet-balance', async (_event, address, chain) => {
   }
 });
 
+// Check for updates on GitHub releases
+const UPDATE_REPO = 'billable-tracker-app/finance-app';
+const CURRENT_VERSION = require('../package.json').version;
+
+ipcMain.handle('check-for-updates', async () => {
+  try {
+    const data = await httpsGet(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`);
+    if (!data.tag_name) return null;
+    const latest = data.tag_name.replace(/^v/, '');
+    if (latest !== CURRENT_VERSION) {
+      return {
+        currentVersion: CURRENT_VERSION,
+        latestVersion: latest,
+        releaseUrl: data.html_url,
+        downloadUrl: (data.assets || []).find(a => a.name.includes('mac'))?.browser_download_url || data.html_url,
+        releaseNotes: data.body || '',
+      };
+    }
+    return null; // up to date
+  } catch (e) {
+    console.error('Update check failed:', e.message);
+    return null;
+  }
+});
+
+ipcMain.handle('get-app-version', () => CURRENT_VERSION);
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1400,

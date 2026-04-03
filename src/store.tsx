@@ -19,6 +19,8 @@ declare global {
       getSystemMemory: () => Promise<number>
       listOllamaModels: () => Promise<{ name: string; size: number; modified: string }[]>
       checkOllamaStatus: () => Promise<boolean>
+      checkForUpdates: () => Promise<{ currentVersion: string; latestVersion: string; releaseUrl: string; downloadUrl: string; releaseNotes: string } | null>
+      getAppVersion: () => Promise<string>
     }
   }
 }

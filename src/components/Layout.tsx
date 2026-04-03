@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -9,9 +10,10 @@ import {
   PieChart,
   Banknote,
   LineChart,
-
   MessageCircle,
   Settings,
+  Download,
+  X,
 } from 'lucide-react'
 
 const NAV_ITEMS = [
@@ -29,8 +31,25 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
+interface UpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  releaseUrl: string
+  downloadUrl: string
+}
+
 export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation()
+  const [update, setUpdate] = useState<UpdateInfo | null>(null)
+  const [dismissed, setDismissed] = useState(false)
+
+  useEffect(() => {
+    if (window.electronAPI?.checkForUpdates) {
+      window.electronAPI.checkForUpdates().then(result => {
+        if (result) setUpdate(result)
+      })
+    }
+  }, [])
 
   return (
     <div className="flex h-screen bg-slate-50">
@@ -75,6 +94,33 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       {/* Main content */}
       <main className="flex-1 overflow-y-auto">
         <div className="drag-region h-10" />
+
+        {/* Update banner */}
+        {update && !dismissed && (
+          <div className="mx-8 mb-4 flex items-center justify-between bg-brand-50 border border-brand-200 rounded-lg px-4 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <Download size={14} className="text-brand-600" />
+              <span className="text-sm text-brand-800">
+                <span className="font-semibold">v{update.latestVersion}</span> is available
+                <span className="text-brand-500 ml-1">(you have v{update.currentVersion})</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={update.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-medium bg-brand-600 text-white px-3 py-1 rounded-md hover:bg-brand-700 transition-colors"
+              >
+                Download Update
+              </a>
+              <button onClick={() => setDismissed(true)} className="text-brand-400 hover:text-brand-600 p-0.5">
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="px-8 pb-8">
           {children}
         </div>

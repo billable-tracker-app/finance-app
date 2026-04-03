@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSystemMemory: () => ipcRenderer.invoke('get-system-memory'),
   listOllamaModels: () => ipcRenderer.invoke('list-ollama-models'),
   checkOllamaStatus: () => ipcRenderer.invoke('check-ollama-status'),
+  // Updates
+  checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   // Price feeds
   fetchStockQuotes: (symbols) => ipcRenderer.invoke('fetch-stock-quotes', symbols),
   fetchCryptoPrices: (coinIds) => ipcRenderer.invoke('fetch-crypto-prices', coinIds),
