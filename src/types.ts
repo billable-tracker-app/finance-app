@@ -92,6 +92,27 @@ export interface AssetAllocation {
   other: number
 }
 
+export interface SpouseIncome {
+  grossIncome: number
+  federalTax: number
+  stateTax: number
+  socialSecurity: number
+  medicare: number
+  otherDeductions: number
+  netIncome: number
+  bonuses: number
+  otherIncome: number
+  employer: string
+  expectedGross: number
+  w2Uploaded: boolean
+}
+
+export const EMPTY_SPOUSE_INCOME: SpouseIncome = {
+  grossIncome: 0, federalTax: 0, stateTax: 0, socialSecurity: 0,
+  medicare: 0, otherDeductions: 0, netIncome: 0, bonuses: 0,
+  otherIncome: 0, employer: '', expectedGross: 0, w2Uploaded: false,
+}
+
 export interface IncomeYear {
   year: number
   // YTD actuals
@@ -113,6 +134,8 @@ export interface IncomeYear {
   state: string
   filingStatus: 'single' | 'married_jointly' | 'married_separately' | 'head_of_household'
   w2Uploaded: boolean
+  // Spouse (for MFJ)
+  spouse?: SpouseIncome
 }
 
 export interface NetWorthEntry {
@@ -221,6 +244,7 @@ export interface AppData {
   netWorthHistory: NetWorthEntry[]
   projectionSettings: ProjectionSettings
   paySchedule: PaySchedule
+  spousePaySchedule: PaySchedule
   taxTracker: TaxTracker
   aiSettings: AISettings
   lastUpdated: string
@@ -250,6 +274,14 @@ export const DEFAULT_APP_DATA: AppData = {
   paySchedule: {
     frequency: 'biweekly',
     lastPayDate: new Date().toISOString().split('T')[0],
+    periodsPerYear: 26,
+    grossPayPerPeriod: 0,
+    contributions: [],
+    deductions: [],
+  },
+  spousePaySchedule: {
+    frequency: 'biweekly',
+    lastPayDate: '',
     periodsPerYear: 26,
     grossPayPerPeriod: 0,
     contributions: [],

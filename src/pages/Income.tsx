@@ -4,7 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } fro
 import { useStore } from '../store'
 import { Card, CardHeader, CardTitle, PageHeader, Button, Input, Select, Modal, EmptyState } from '../components/Card'
 import { formatCurrency, formatPercent } from '../utils'
-import { IncomeYear } from '../types'
+import { IncomeYear, SpouseIncome, EMPTY_SPOUSE_INCOME } from '../types'
 
 const FILING_OPTIONS = [
   { value: 'single', label: 'Single' },
@@ -45,6 +45,28 @@ function getYTDTotal(y: IncomeYear): number {
   return y.grossIncome + y.bonuses + y.rsuVesting + y.otherIncome
 }
 
+function getSpouseTotal(s?: SpouseIncome): number {
+  if (!s) return 0
+  return s.grossIncome + s.bonuses + s.otherIncome
+}
+
+function getSpouseTax(s?: SpouseIncome): number {
+  if (!s) return 0
+  return s.federalTax + s.stateTax + s.socialSecurity + s.medicare
+}
+
+function getHouseholdGross(y: IncomeYear): number {
+  return getYTDTotal(y) + getSpouseTotal(y.spouse)
+}
+
+function updateSpouseNet(s: SpouseIncome): SpouseIncome {
+  return {
+    ...s,
+    netIncome: s.grossIncome + s.bonuses + s.otherIncome -
+      s.federalTax - s.stateTax - s.socialSecurity - s.medicare - s.otherDeductions,
+  }
+}
+
 export default function Income() {
   const { data, dispatch } = useStore()
   const [modalOpen, setModalOpen] = useState(false)
@@ -70,14 +92,15 @@ export default function Income() {
           const bonus = isCurrentOrFuture && expectedBase > 0
             ? (y.expectedRSU || 0) + (y.expectedOtherIncome || 0)
             : y.bonuses + y.rsuVesting + y.otherIncome
+          const spouseGross = getSpouseTotal(y.spouse)
           return {
             year: y.year.toString(),
-            salary,
-            bonus,
-            net: y.netIncome,
-            federalTax: y.federalTax,
-            stateTax: y.stateTax,
-            fica: y.socialSecurity + y.medicare,
+            salary: salary + (y.spouse?.grossIncome || 0),
+            bonus: bonus + (y.spouse?.bonuses || 0) + (y.spouse?.otherIncome || 0),
+            net: y.netIncome + (y.spouse?.netIncome || 0),
+            federalTax: y.federalTax + (y.spouse?.federalTax || 0),
+            stateTax: y.stateTax + (y.spouse?.stateTax || 0),
+            fica: y.socialSecurity + y.medicare + (y.spouse?.socialSecurity || 0) + (y.spouse?.medicare || 0),
           }
         }),
     [data.incomeYears, currentYear]
@@ -224,13 +247,16 @@ export default function Income() {
       ) : (
         <div className="space-y-3">
           {sortedYears.map(year => {
-            const totalTax = year.federalTax + year.stateTax + year.socialSecurity + year.medicare
+            const totalTax = year.federalTax + year.stateTax + year.socialSecurity + year.medicare + getSpouseTax(year.spouse)
             const ytdTotal = getYTDTotal(year)
+            const spouseTotal = getSpouseTotal(year.spouse)
+            const householdTotal = ytdTotal + spouseTotal
             const expectedBase = getExpectedBase(year)
             const isCurrentOrFuture = year.year >= currentYear
             const hasExpected = isCurrentOrFuture && expectedBase > 0
-            const effectiveRate = ytdTotal > 0 ? (totalTax / ytdTotal) * 100 : 0
+            const effectiveRate = householdTotal > 0 ? (totalTax / householdTotal) * 100 : 0
             const ytdPct = hasExpected && expectedBase > 0 ? (ytdTotal / expectedBase) * 100 : null
+            const hasSpouse = year.spouse && spouseTotal > 0
 
             return (
               <Card key={year.year}>
@@ -251,8 +277,9 @@ export default function Income() {
                         )}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {year.filingStatus.replace('_', ' ')} · {year.state}
+                        {year.filingStatus === 'married_jointly' ? 'MFJ' : year.filingStatus === 'married_separately' ? 'MFS' : year.filingStatus === 'head_of_household' ? 'HoH' : 'Single'} · {year.state}
                         {year.w2Uploaded && ' · W2'}
+                        {hasSpouse && ` · ${year.spouse?.employer || 'Spouse'}`}
                       </p>
                     </div>
                   </div>
@@ -296,8 +323,9 @@ export default function Income() {
                           <p className="text-sm font-semibold text-amber-600">{formatCurrency(year.bonuses)}</p>
                         </div>
                         <div className="text-right">
-                          <p className="text-xs text-slate-500">Total</p>
-                          <p className="text-sm font-bold">{formatCurrency(ytdTotal)}</p>
+                          <p className="text-xs text-slate-500">{hasSpouse ? 'Household' : 'Total'}</p>
+                          <p className="text-sm font-bold">{formatCurrency(householdTotal)}</p>
+                          {hasSpouse && <p className="text-[10px] text-slate-400">you: {formatCurrency(ytdTotal)}</p>}
                         </div>
                         <div className="text-right">
                           <p className="text-xs text-slate-500">Tax</p>
@@ -306,7 +334,7 @@ export default function Income() {
                         </div>
                         <div className="text-right">
                           <p className="text-xs text-slate-500">Net</p>
-                          <p className="text-sm font-semibold text-emerald-600">{formatCurrency(year.netIncome)}</p>
+                          <p className="text-sm font-semibold text-emerald-600">{formatCurrency(year.netIncome + (year.spouse?.netIncome || 0))}</p>
                         </div>
                       </>
                     )}
@@ -409,11 +437,66 @@ export default function Income() {
             </div>
           </div>
 
-          <div className="bg-slate-50 rounded-lg p-3 flex justify-between items-center">
-            <span className="text-sm font-medium text-slate-600">
-              {form.year >= currentYear ? 'YTD Net Income' : 'Net Income'}
-            </span>
-            <span className="text-lg font-bold text-emerald-600">{formatCurrency(form.netIncome)}</span>
+          {/* Spouse income — show when MFJ */}
+          {form.filingStatus === 'married_jointly' && (
+            <div className="border-t border-slate-100 pt-3">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-xs font-medium text-pink-600">SPOUSE INCOME</p>
+                {!form.spouse && (
+                  <button
+                    onClick={() => updateForm({ spouse: { ...EMPTY_SPOUSE_INCOME } })}
+                    className="text-xs text-brand-600 hover:text-brand-700 font-medium"
+                  >
+                    + Add Spouse Income
+                  </button>
+                )}
+              </div>
+              {form.spouse && (
+                <div className="space-y-3">
+                  <Input label="Employer" value={form.spouse.employer} onChange={v => updateForm({ spouse: { ...form.spouse!, employer: v } })} placeholder="e.g. Company name" />
+                  {form.year >= currentYear && (
+                    <Input label="Expected Annual Salary" type="number" value={form.spouse.expectedGross || ''} onChange={v => updateForm({ spouse: { ...form.spouse!, expectedGross: Number(v) } })} prefix="$" />
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input label={form.year >= currentYear ? 'YTD Wages' : 'Wages'} type="number" value={form.spouse.grossIncome || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, grossIncome: Number(v) }) })} prefix="$" />
+                    <Input label={form.year >= currentYear ? 'YTD Bonuses' : 'Bonuses'} type="number" value={form.spouse.bonuses || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, bonuses: Number(v) }) })} prefix="$" />
+                    <Input label={form.year >= currentYear ? 'YTD Other' : 'Other Income'} type="number" value={form.spouse.otherIncome || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, otherIncome: Number(v) }) })} prefix="$" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input label="Federal Tax" type="number" value={form.spouse.federalTax || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, federalTax: Number(v) }) })} prefix="$" />
+                    <Input label="State Tax" type="number" value={form.spouse.stateTax || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, stateTax: Number(v) }) })} prefix="$" />
+                    <Input label="Social Security" type="number" value={form.spouse.socialSecurity || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, socialSecurity: Number(v) }) })} prefix="$" />
+                    <Input label="Medicare" type="number" value={form.spouse.medicare || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, medicare: Number(v) }) })} prefix="$" />
+                    <Input label="Other Deductions" type="number" value={form.spouse.otherDeductions || ''} onChange={v => updateForm({ spouse: updateSpouseNet({ ...form.spouse!, otherDeductions: Number(v) }) })} prefix="$" />
+                  </div>
+                  <div className="bg-pink-50 rounded-lg p-2.5 flex justify-between items-center">
+                    <span className="text-xs font-medium text-pink-700">Spouse Net</span>
+                    <span className="text-sm font-bold text-pink-700">{formatCurrency(form.spouse.netIncome)}</span>
+                  </div>
+                  <button
+                    onClick={() => updateForm({ spouse: undefined })}
+                    className="text-[10px] text-red-400 hover:text-red-600"
+                  >
+                    Remove spouse income
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="bg-slate-50 rounded-lg p-3">
+            <div className="flex justify-between items-center">
+              <span className="text-sm font-medium text-slate-600">
+                {form.year >= currentYear ? 'YTD Net Income' : 'Net Income'} (You)
+              </span>
+              <span className="text-lg font-bold text-emerald-600">{formatCurrency(form.netIncome)}</span>
+            </div>
+            {form.spouse && getSpouseTotal(form.spouse) > 0 && (
+              <div className="flex justify-between items-center mt-1.5 pt-1.5 border-t border-slate-200">
+                <span className="text-sm font-medium text-slate-600">Household Net</span>
+                <span className="text-lg font-bold text-slate-900">{formatCurrency(form.netIncome + form.spouse.netIncome)}</span>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

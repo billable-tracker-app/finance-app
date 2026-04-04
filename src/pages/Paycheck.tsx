@@ -1,9 +1,9 @@
 import { useState, useMemo } from 'react'
-import { Banknote, CheckCircle2, Calendar, ArrowUpRight, Target, Plus, Trash2 } from 'lucide-react'
+import { Banknote, CheckCircle2, Calendar, ArrowUpRight, Target, Plus, Trash2, Users } from 'lucide-react'
 import { useStore } from '../store'
 import { Card, CardHeader, CardTitle, PageHeader, Input, Select } from '../components/Card'
 import { formatCurrency, formatPercent, generateId } from '../utils'
-import { ACCOUNT_TYPE_LABELS, CONTRIBUTION_LIMITS_2026, PaycheckContribution, PaycheckDeduction } from '../types'
+import { ACCOUNT_TYPE_LABELS, CONTRIBUTION_LIMITS_2026, PaycheckContribution, PaycheckDeduction, PaySchedule } from '../types'
 
 const LIMIT_MAP: Record<string, number> = {
   '401k': CONTRIBUTION_LIMITS_2026['401k_employee'],        // $24,500 (pre-tax + roth share limit)
@@ -50,20 +50,233 @@ function getPayDates(lastPayDate: string, periodsPerYear: number): Date[] {
   return dates
 }
 
+type PaycheckTab = 'you' | 'spouse' | 'household'
+
 export default function Paycheck() {
   const { data, dispatch } = useStore()
-  const schedule = data.paySchedule
+  const isMFJ = data.profile.filingStatus === 'married_jointly'
+  const [activeTab, setActiveTab] = useState<PaycheckTab>('you')
+
+  // If not MFJ, always show "you" tab
+  const currentTab = isMFJ ? activeTab : 'you'
+
+  return (
+    <div>
+      <PageHeader
+        title="Paycheck Contributions"
+        description="Track per-paycheck contributions, actual YTD totals, and max-out projections"
+      />
+
+      {/* Tabs for MFJ */}
+      {isMFJ && (
+        <div className="flex gap-1 mb-6 bg-slate-100 rounded-lg p-1 w-fit">
+          {[
+            { key: 'you' as const, label: 'Your Paycheck' },
+            { key: 'spouse' as const, label: "Spouse's Paycheck" },
+            { key: 'household' as const, label: 'Household Summary' },
+          ].map(tab => (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={`px-4 py-2 text-xs font-medium rounded-md transition-colors ${
+                currentTab === tab.key
+                  ? 'bg-white text-brand-700 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {currentTab === 'household' ? (
+        <HouseholdSummary />
+      ) : (
+        <PaycheckSection isSpouse={currentTab === 'spouse'} />
+      )}
+    </div>
+  )
+}
+
+function HouseholdSummary() {
+  const { data } = useStore()
+  const you = data.paySchedule
+  const spouse = data.spousePaySchedule
+
+  const yourGross = you.grossPayPerPeriod || 0
+  const spouseGross = spouse?.grossPayPerPeriod || 0
+
+  const yourPeriodsElapsed = you.lastPayDate ? getPayPeriodsElapsed(you.lastPayDate, you.periodsPerYear) : 0
+  const spousePeriodsElapsed = spouse?.lastPayDate ? getPayPeriodsElapsed(spouse.lastPayDate, spouse.periodsPerYear) : 0
+
+  const yourPeriodsRemaining = you.periodsPerYear - yourPeriodsElapsed
+  const spousePeriodsRemaining = (spouse?.periodsPerYear || 0) - spousePeriodsElapsed
+
+  const yourDeductions = (you.deductions || []).reduce((s, d) => s + d.perPaycheck, 0)
+  const spouseDeductions = (spouse?.deductions || []).reduce((s, d) => s + d.perPaycheck, 0)
+
+  const yourContributions = (you.contributions || []).reduce((s, c) => s + c.amount, 0)
+  const spouseContributions = (spouse?.contributions || []).reduce((s, c) => s + c.amount, 0)
+
+  const yourNet = yourGross - yourDeductions - yourContributions
+  const spouseNet = spouseGross - spouseDeductions - spouseContributions
+
+  const yourYtdDeductions = (you.deductions || []).reduce((s, d) => s + d.ytdAmount, 0)
+  const spouseYtdDeductions = (spouse?.deductions || []).reduce((s, d) => s + d.ytdAmount, 0)
+
+  const yourYtdContrib = (you.contributions || []).reduce((s, c) => s + c.ytdContributions + c.ytdEmployerMatch, 0)
+  const spouseYtdContrib = (spouse?.contributions || []).reduce((s, c) => s + c.ytdContributions + c.ytdEmployerMatch, 0)
+
+  // Project annual gross
+  const yourAnnualGross = (yourGross * yourPeriodsElapsed) + (yourGross * yourPeriodsRemaining)
+  const spouseAnnualGross = (spouseGross * spousePeriodsElapsed) + (spouseGross * spousePeriodsRemaining)
+
+  return (
+    <div className="space-y-6">
+      {/* Household totals */}
+      <div className="grid grid-cols-4 gap-4">
+        <Card>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Household Gross / Period</p>
+          <p className="text-lg font-bold text-slate-900 mt-1">{formatCurrency(yourGross + spouseGross)}</p>
+          <p className="text-[10px] text-slate-400">combined per-paycheck</p>
+        </Card>
+        <Card>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Household Net / Period</p>
+          <p className="text-lg font-bold text-emerald-600 mt-1">{formatCurrency(yourNet + spouseNet)}</p>
+          <p className="text-[10px] text-slate-400">combined take-home</p>
+        </Card>
+        <Card>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">YTD Deductions</p>
+          <p className="text-lg font-bold text-red-500 mt-1">{formatCurrency(yourYtdDeductions + spouseYtdDeductions)}</p>
+          <p className="text-[10px] text-slate-400">taxes + insurance + other</p>
+        </Card>
+        <Card>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">YTD Contributions</p>
+          <p className="text-lg font-bold text-brand-600 mt-1">{formatCurrency(yourYtdContrib + spouseYtdContrib)}</p>
+          <p className="text-[10px] text-slate-400">employee + employer</p>
+        </Card>
+      </div>
+
+      {/* Side by side comparison */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Side-by-Side Comparison</CardTitle>
+        </CardHeader>
+        <div className="space-y-1">
+          <div className="grid grid-cols-3 gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100">
+            <div></div>
+            <div className="text-right">You</div>
+            <div className="text-right">Spouse</div>
+          </div>
+          {[
+            ['Pay Frequency', you.frequency, spouse?.frequency || '—'],
+            ['Gross / Check', formatCurrency(yourGross), formatCurrency(spouseGross)],
+            ['Deductions / Check', formatCurrency(yourDeductions), formatCurrency(spouseDeductions)],
+            ['Contributions / Check', formatCurrency(yourContributions), formatCurrency(spouseContributions)],
+            ['Net / Check', formatCurrency(yourNet), formatCurrency(spouseNet)],
+            ['Periods Elapsed', `${yourPeriodsElapsed} / ${you.periodsPerYear}`, spouse?.lastPayDate ? `${spousePeriodsElapsed} / ${spouse.periodsPerYear}` : '—'],
+            ['YTD Gross', formatCurrency(yourGross * yourPeriodsElapsed), formatCurrency(spouseGross * spousePeriodsElapsed)],
+            ['Projected Annual Gross', formatCurrency(yourAnnualGross), formatCurrency(spouseAnnualGross)],
+          ].map(([label, yours, theirs]) => (
+            <div key={label as string} className="grid grid-cols-3 gap-2 px-3 py-2 text-xs border-b border-slate-50">
+              <span className="text-slate-600 font-medium">{label}</span>
+              <span className="text-right text-slate-800">{yours}</span>
+              <span className="text-right text-slate-800">{theirs}</span>
+            </div>
+          ))}
+          <div className="grid grid-cols-3 gap-2 px-3 py-3 text-sm font-bold border-t border-slate-200 mt-1">
+            <span className="text-slate-800">Household Total</span>
+            <span></span>
+            <span className="text-right text-emerald-600">{formatCurrency(yourAnnualGross + spouseAnnualGross)}/yr</span>
+          </div>
+        </div>
+      </Card>
+
+      {/* Deduction breakdown comparison */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Tax Withholding Comparison</CardTitle>
+        </CardHeader>
+        <div className="space-y-1">
+          <div className="grid grid-cols-4 gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100">
+            <div>Category</div>
+            <div className="text-right">You / Check</div>
+            <div className="text-right">Spouse / Check</div>
+            <div className="text-right">Combined YTD</div>
+          </div>
+          {(['federal_tax', 'state_tax', 'social_security', 'medicare', 'insurance', 'other'] as const).map(cat => {
+            const yourCat = (you.deductions || []).filter(d => d.category === cat)
+            const spouseCat = (spouse?.deductions || []).filter(d => d.category === cat)
+            const yourPerCheck = yourCat.reduce((s, d) => s + d.perPaycheck, 0)
+            const spousePerCheck = spouseCat.reduce((s, d) => s + d.perPaycheck, 0)
+            const yourYtd = yourCat.reduce((s, d) => s + d.ytdAmount, 0)
+            const spouseYtd = spouseCat.reduce((s, d) => s + d.ytdAmount, 0)
+            if (yourPerCheck === 0 && spousePerCheck === 0 && yourYtd === 0 && spouseYtd === 0) return null
+            const label = cat === 'federal_tax' ? 'Federal Tax' : cat === 'state_tax' ? 'State Tax' : cat === 'social_security' ? 'Social Security' : cat === 'medicare' ? 'Medicare' : cat === 'insurance' ? 'Insurance' : 'Other'
+            return (
+              <div key={cat} className="grid grid-cols-4 gap-2 px-3 py-2 text-xs border-b border-slate-50">
+                <span className="text-slate-600">{label}</span>
+                <span className="text-right text-red-500">{yourPerCheck > 0 ? `-${formatCurrency(yourPerCheck)}` : '—'}</span>
+                <span className="text-right text-red-500">{spousePerCheck > 0 ? `-${formatCurrency(spousePerCheck)}` : '—'}</span>
+                <span className="text-right font-semibold text-slate-800">{formatCurrency(yourYtd + spouseYtd)}</span>
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+function PaycheckSection({ isSpouse }: { isSpouse: boolean }) {
+  const { data, dispatch } = useStore()
+  const schedule = isSpouse ? (data.spousePaySchedule || data.paySchedule) : data.paySchedule
+  const actionType = isSpouse ? 'UPDATE_SPOUSE_PAY_SCHEDULE' as const : 'UPDATE_PAY_SCHEDULE' as const
 
   const periodsElapsed = useMemo(
-    () => getPayPeriodsElapsed(schedule.lastPayDate, schedule.periodsPerYear),
+    () => schedule.lastPayDate ? getPayPeriodsElapsed(schedule.lastPayDate, schedule.periodsPerYear) : 0,
     [schedule.lastPayDate, schedule.periodsPerYear]
   )
 
   const periodsRemaining = schedule.periodsPerYear - periodsElapsed
 
   const contributionRows = useMemo(() => {
+    // For spouse, we use their own contributions list (not tied to main accounts)
+    const contributions = schedule.contributions || []
+
+    if (isSpouse) {
+      // Spouse contributions are standalone (not tied to account objects)
+      return contributions.map(c => {
+        const perPaycheck = c.amount || 0
+        const employerMatch = c.employerMatch || 0
+        const ytdContributions = c.ytdContributions || 0
+        const ytdEmployerMatch = c.ytdEmployerMatch || 0
+        // Use the accountId as a label key for spouse
+        const limit = null // Spouse limits would need separate tracking
+
+        return {
+          id: c.accountId,
+          name: c.accountId, // For spouse, accountId stores the label
+          typeName: '',
+          perPaycheck,
+          employerMatch,
+          ytdContributions,
+          ytdEmployerMatch,
+          limit,
+          remaining: null as number | null,
+          projectedAnnual: ytdContributions + (perPaycheck * periodsRemaining),
+          maxOutPeriod: null as number | null,
+          maxOutDate: null as string | null,
+          amountToMax: null as number | null,
+          isMaxed: false,
+          pctUsed: null as number | null,
+        }
+      })
+    }
+
     return data.accounts.map(account => {
-      const config = schedule.contributions.find(c => c.accountId === account.id)
+      const config = contributions.find(c => c.accountId === account.id)
       const perPaycheck = config?.amount || 0
       const employerMatch = config?.employerMatch || 0
       const ytdContributions = config?.ytdContributions || 0
@@ -109,7 +322,9 @@ export default function Paycheck() {
       const pctUsed = limit ? (Math.min(ytdContributions, limit) / limit) * 100 : null
 
       return {
-        account,
+        id: account.id,
+        name: account.name,
+        typeName: ACCOUNT_TYPE_LABELS[account.type],
         perPaycheck,
         employerMatch,
         ytdContributions,
@@ -124,7 +339,7 @@ export default function Paycheck() {
         pctUsed,
       }
     })
-  }, [data.accounts, schedule, periodsElapsed, periodsRemaining])
+  }, [data.accounts, schedule, periodsElapsed, periodsRemaining, isSpouse])
 
   const totalPerPaycheck = useMemo(
     () => contributionRows.reduce((s, r) => s + r.perPaycheck + r.employerMatch, 0),
@@ -141,26 +356,27 @@ export default function Paycheck() {
     [contributionRows, periodsRemaining]
   )
 
-  function updateContribution(accountId: string, field: keyof PaycheckContribution, value: number) {
-    const existing = schedule.contributions.find(c => c.accountId === accountId)
+  function updateContribution(id: string, field: keyof PaycheckContribution, value: number) {
+    const contributions = schedule.contributions || []
+    const existing = contributions.find(c => c.accountId === id)
     let updated: PaycheckContribution[]
 
     if (existing) {
-      updated = schedule.contributions.map(c =>
-        c.accountId === accountId ? { ...c, [field]: value } : c
+      updated = contributions.map(c =>
+        c.accountId === id ? { ...c, [field]: value } : c
       )
     } else {
       updated = [
-        ...schedule.contributions,
-        { accountId, amount: 0, employerMatch: 0, ytdContributions: 0, ytdEmployerMatch: 0, [field]: value },
+        ...contributions,
+        { accountId: id, amount: 0, employerMatch: 0, ytdContributions: 0, ytdEmployerMatch: 0, [field]: value },
       ]
     }
 
-    dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { contributions: updated } })
+    dispatch({ type: actionType, payload: { contributions: updated } })
   }
 
-  function applyMaxOut(accountId: string, amount: number) {
-    updateContribution(accountId, 'amount', amount)
+  function applyMaxOut(id: string, amount: number) {
+    updateContribution(id, 'amount', amount)
   }
 
   const deductions = schedule.deductions || []
@@ -181,17 +397,42 @@ export default function Paycheck() {
 
   function addDeduction(category: PaycheckDeduction['category'], label: string) {
     const updated = [...deductions, { id: generateId(), label, category, perPaycheck: 0, ytdAmount: 0 }]
-    dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { deductions: updated } })
+    dispatch({ type: actionType, payload: { deductions: updated } })
   }
 
   function updateDeduction(id: string, field: keyof PaycheckDeduction, value: string | number) {
     const updated = deductions.map(d => d.id === id ? { ...d, [field]: value } : d)
-    dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { deductions: updated } })
+    dispatch({ type: actionType, payload: { deductions: updated } })
   }
 
   function removeDeduction(id: string) {
     const updated = deductions.filter(d => d.id !== id)
-    dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { deductions: updated } })
+    dispatch({ type: actionType, payload: { deductions: updated } })
+  }
+
+  // Spouse contribution management
+  const [showAddSpouseContrib, setShowAddSpouseContrib] = useState(false)
+  const [spouseContribLabel, setSpouseContribLabel] = useState('')
+
+  function addSpouseContribution() {
+    if (!spouseContribLabel.trim()) return
+    const contributions = schedule.contributions || []
+    const updated = [...contributions, {
+      accountId: spouseContribLabel.trim(),
+      amount: 0,
+      employerMatch: 0,
+      ytdContributions: 0,
+      ytdEmployerMatch: 0,
+    }]
+    dispatch({ type: actionType, payload: { contributions: updated } })
+    setSpouseContribLabel('')
+    setShowAddSpouseContrib(false)
+  }
+
+  function removeSpouseContribution(id: string) {
+    const contributions = schedule.contributions || []
+    const updated = contributions.filter(c => c.accountId !== id)
+    dispatch({ type: actionType, payload: { contributions: updated } })
   }
 
   const DEDUCTION_PRESETS: { category: PaycheckDeduction['category']; label: string }[] = [
@@ -219,12 +460,7 @@ export default function Paycheck() {
   const [showAddDeduction, setShowAddDeduction] = useState(false)
 
   return (
-    <div>
-      <PageHeader
-        title="Paycheck Contributions"
-        description="Track per-paycheck contributions, actual YTD totals, and max-out projections"
-      />
-
+    <>
       {/* Summary cards */}
       <div className="grid grid-cols-6 gap-4 mb-6">
         <Card>
@@ -266,14 +502,14 @@ export default function Paycheck() {
       {/* Pay schedule settings */}
       <Card className="mb-6">
         <CardHeader>
-          <CardTitle>Pay Schedule</CardTitle>
+          <CardTitle>{isSpouse ? "Spouse's Pay Schedule" : 'Pay Schedule'}</CardTitle>
         </CardHeader>
         <div className="grid grid-cols-4 gap-4">
           <Select
             label="Frequency"
             value={schedule.frequency}
             onChange={v => dispatch({
-              type: 'UPDATE_PAY_SCHEDULE',
+              type: actionType,
               payload: {
                 frequency: v as any,
                 periodsPerYear: v === 'biweekly' ? 26 : v === 'semimonthly' ? 24 : 12,
@@ -289,19 +525,19 @@ export default function Paycheck() {
             label="Last Pay Date"
             type="date"
             value={schedule.lastPayDate}
-            onChange={v => dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { lastPayDate: v } })}
+            onChange={v => dispatch({ type: actionType, payload: { lastPayDate: v } })}
           />
           <Input
             label="Periods Per Year"
             type="number"
             value={schedule.periodsPerYear}
-            onChange={v => dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { periodsPerYear: Number(v) } })}
+            onChange={v => dispatch({ type: actionType, payload: { periodsPerYear: Number(v) } })}
           />
           <Input
             label="Gross Pay / Paycheck"
             type="number"
             value={schedule.grossPayPerPeriod || ''}
-            onChange={v => dispatch({ type: 'UPDATE_PAY_SCHEDULE', payload: { grossPayPerPeriod: Number(v) || 0 } })}
+            onChange={v => dispatch({ type: actionType, payload: { grossPayPerPeriod: Number(v) || 0 } })}
           />
         </div>
       </Card>
@@ -309,29 +545,67 @@ export default function Paycheck() {
       {/* Per-account contributions */}
       <Card>
         <CardHeader>
-          <CardTitle>Per-Paycheck Contributions</CardTitle>
+          <div className="flex items-center justify-between w-full">
+            <CardTitle>{isSpouse ? "Spouse's Contributions" : 'Per-Paycheck Contributions'}</CardTitle>
+            {isSpouse && (
+              <button
+                onClick={() => setShowAddSpouseContrib(!showAddSpouseContrib)}
+                className="flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 transition-colors"
+              >
+                <Plus size={14} /> Add Contribution
+              </button>
+            )}
+          </div>
         </CardHeader>
+
+        {/* Add spouse contribution form */}
+        {isSpouse && showAddSpouseContrib && (
+          <div className="mb-4 p-3 bg-slate-50 rounded-lg flex gap-2 items-end">
+            <div className="flex-1">
+              <label className="text-xs font-medium text-slate-600 mb-1 block">Account Label</label>
+              <input
+                type="text"
+                value={spouseContribLabel}
+                onChange={e => setSpouseContribLabel(e.target.value)}
+                placeholder="e.g. 401(k), Roth IRA, HSA"
+                className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-400"
+                onKeyDown={e => e.key === 'Enter' && addSpouseContribution()}
+              />
+            </div>
+            <button
+              onClick={addSpouseContribution}
+              className="px-4 py-1.5 bg-brand-600 text-white text-xs font-medium rounded hover:bg-brand-700 transition-colors"
+            >
+              Add
+            </button>
+          </div>
+        )}
 
         <div className="space-y-1">
           {/* Header */}
-          <div className="grid grid-cols-12 gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100">
-            <div className="col-span-2">Account</div>
+          <div className={`grid ${isSpouse ? 'grid-cols-8' : 'grid-cols-12'} gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100`}>
+            <div className={isSpouse ? 'col-span-2' : 'col-span-2'}>Account</div>
             <div className="col-span-1 text-right">Per Check</div>
             <div className="col-span-1 text-right">Employer</div>
             <div className="col-span-1 text-right">YTD</div>
             <div className="col-span-1 text-right">YTD Emp.</div>
-            <div className="col-span-1 text-right">Limit</div>
-            <div className="col-span-2">Progress</div>
-            <div className="col-span-1 text-right">Max Out</div>
-            <div className="col-span-2 text-right">To Max</div>
+            {!isSpouse && (
+              <>
+                <div className="col-span-1 text-right">Limit</div>
+                <div className="col-span-2">Progress</div>
+                <div className="col-span-1 text-right">Max Out</div>
+                <div className="col-span-2 text-right">To Max</div>
+              </>
+            )}
+            {isSpouse && <div className="col-span-2 text-right"></div>}
           </div>
 
           {contributionRows.map(row => (
-            <div key={row.account.id} className="grid grid-cols-12 gap-2 px-3 py-2.5 items-center border-b border-slate-50 last:border-0">
+            <div key={row.id} className={`grid ${isSpouse ? 'grid-cols-8' : 'grid-cols-12'} gap-2 px-3 py-2.5 items-center border-b border-slate-50 last:border-0`}>
               {/* Account name */}
               <div className="col-span-2">
-                <p className="text-sm font-medium text-slate-800 truncate">{row.account.name}</p>
-                <p className="text-[10px] text-slate-400">{ACCOUNT_TYPE_LABELS[row.account.type]}</p>
+                <p className="text-sm font-medium text-slate-800 truncate">{row.name}</p>
+                {row.typeName && <p className="text-[10px] text-slate-400">{row.typeName}</p>}
               </div>
 
               {/* Per paycheck input */}
@@ -341,7 +615,7 @@ export default function Paycheck() {
                   <input
                     type="number"
                     value={row.perPaycheck || ''}
-                    onChange={e => updateContribution(row.account.id, 'amount', Number(e.target.value) || 0)}
+                    onChange={e => updateContribution(row.id, 'amount', Number(e.target.value) || 0)}
                     placeholder="0"
                     className="w-full rounded border border-slate-200 bg-white pl-4 pr-1 py-1.5 text-xs text-right text-slate-800 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-100"
                   />
@@ -355,7 +629,7 @@ export default function Paycheck() {
                   <input
                     type="number"
                     value={row.employerMatch || ''}
-                    onChange={e => updateContribution(row.account.id, 'employerMatch', Number(e.target.value) || 0)}
+                    onChange={e => updateContribution(row.id, 'employerMatch', Number(e.target.value) || 0)}
                     placeholder="0"
                     className="w-full rounded border border-slate-200 bg-white pl-4 pr-1 py-1.5 text-xs text-right text-slate-800 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-100"
                   />
@@ -369,7 +643,7 @@ export default function Paycheck() {
                   <input
                     type="number"
                     value={row.ytdContributions || ''}
-                    onChange={e => updateContribution(row.account.id, 'ytdContributions', Number(e.target.value) || 0)}
+                    onChange={e => updateContribution(row.id, 'ytdContributions', Number(e.target.value) || 0)}
                     placeholder="0"
                     className="w-full rounded border border-slate-200 bg-white pl-4 pr-1 py-1.5 text-xs text-right text-slate-800 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-100"
                   />
@@ -383,76 +657,98 @@ export default function Paycheck() {
                   <input
                     type="number"
                     value={row.ytdEmployerMatch || ''}
-                    onChange={e => updateContribution(row.account.id, 'ytdEmployerMatch', Number(e.target.value) || 0)}
+                    onChange={e => updateContribution(row.id, 'ytdEmployerMatch', Number(e.target.value) || 0)}
                     placeholder="0"
                     className="w-full rounded border border-slate-200 bg-white pl-4 pr-1 py-1.5 text-xs text-right text-slate-800 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-100"
                   />
                 </div>
               </div>
 
-              {/* Limit */}
-              <div className="col-span-1 text-right">
-                <p className="text-xs text-slate-500">{row.limit ? formatCurrency(row.limit) : '—'}</p>
-              </div>
-
-              {/* Progress bar */}
-              <div className="col-span-2">
-                {row.limit && (row.ytdContributions > 0 || row.perPaycheck > 0) ? (
-                  <div>
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          row.isMaxed ? 'bg-emerald-500' : (row.pctUsed || 0) >= 80 ? 'bg-amber-400' : 'bg-brand-500'
-                        }`}
-                        style={{ width: `${Math.min(100, row.pctUsed || 0)}%` }}
-                      />
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      {row.isMaxed ? 'Maxed out!' : `${formatPercent(row.pctUsed || 0)} — ${formatCurrency(row.remaining || 0)} left`}
-                    </p>
+              {!isSpouse && (
+                <>
+                  {/* Limit */}
+                  <div className="col-span-1 text-right">
+                    <p className="text-xs text-slate-500">{row.limit ? formatCurrency(row.limit) : '—'}</p>
                   </div>
-                ) : (
-                  <p className="text-xs text-slate-300">—</p>
-                )}
-              </div>
 
-              {/* Max out date */}
-              <div className="col-span-1 text-right">
-                {row.isMaxed ? (
-                  <div className="inline-flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
-                    <CheckCircle2 size={11} /> Done
+                  {/* Progress bar */}
+                  <div className="col-span-2">
+                    {row.limit && (row.ytdContributions > 0 || row.perPaycheck > 0) ? (
+                      <div>
+                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              row.isMaxed ? 'bg-emerald-500' : (row.pctUsed || 0) >= 80 ? 'bg-amber-400' : 'bg-brand-500'
+                            }`}
+                            style={{ width: `${Math.min(100, row.pctUsed || 0)}%` }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {row.isMaxed ? 'Maxed out!' : `${formatPercent(row.pctUsed || 0)} — ${formatCurrency(row.remaining || 0)} left`}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-300">—</p>
+                    )}
                   </div>
-                ) : row.maxOutDate ? (
-                  <div className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-                    <Calendar size={10} /> {row.maxOutDate}
-                  </div>
-                ) : row.limit && row.perPaycheck > 0 ? (
-                  <span className="text-[11px] text-amber-500">Won't max</span>
-                ) : (
-                  <span className="text-xs text-slate-300">—</span>
-                )}
-              </div>
 
-              {/* Amount to max out */}
-              <div className="col-span-2 text-right">
-                {row.isMaxed ? (
-                  <span className="text-[11px] text-emerald-500 font-medium">—</span>
-                ) : row.amountToMax ? (
+                  {/* Max out date */}
+                  <div className="col-span-1 text-right">
+                    {row.isMaxed ? (
+                      <div className="inline-flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
+                        <CheckCircle2 size={11} /> Done
+                      </div>
+                    ) : row.maxOutDate ? (
+                      <div className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                        <Calendar size={10} /> {row.maxOutDate}
+                      </div>
+                    ) : row.limit && row.perPaycheck > 0 ? (
+                      <span className="text-[11px] text-amber-500">Won't max</span>
+                    ) : (
+                      <span className="text-xs text-slate-300">—</span>
+                    )}
+                  </div>
+
+                  {/* Amount to max out */}
+                  <div className="col-span-2 text-right">
+                    {row.isMaxed ? (
+                      <span className="text-[11px] text-emerald-500 font-medium">—</span>
+                    ) : row.amountToMax ? (
+                      <button
+                        onClick={() => applyMaxOut(row.id, row.amountToMax!)}
+                        className="inline-flex items-center gap-1 text-[11px] text-brand-600 hover:text-brand-700 font-medium hover:bg-brand-50 px-1.5 py-0.5 rounded transition-colors"
+                        title="Click to set per-paycheck to this amount"
+                      >
+                        <Target size={10} />
+                        {formatCurrency(row.amountToMax)}/chk
+                        <ArrowUpRight size={9} />
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-300">—</span>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Spouse: delete button */}
+              {isSpouse && (
+                <div className="col-span-2 text-right">
                   <button
-                    onClick={() => applyMaxOut(row.account.id, row.amountToMax!)}
-                    className="inline-flex items-center gap-1 text-[11px] text-brand-600 hover:text-brand-700 font-medium hover:bg-brand-50 px-1.5 py-0.5 rounded transition-colors"
-                    title="Click to set per-paycheck to this amount"
+                    onClick={() => removeSpouseContribution(row.id)}
+                    className="text-slate-300 hover:text-red-500 transition-colors p-1"
                   >
-                    <Target size={10} />
-                    {formatCurrency(row.amountToMax)}/chk
-                    <ArrowUpRight size={9} />
+                    <Trash2 size={12} />
                   </button>
-                ) : (
-                  <span className="text-xs text-slate-300">—</span>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           ))}
+
+          {isSpouse && contributionRows.length === 0 && (
+            <p className="text-sm text-slate-400 py-6 text-center">
+              No contributions configured. Add spouse's retirement/savings contributions above.
+            </p>
+          )}
         </div>
 
       </Card>
@@ -461,7 +757,7 @@ export default function Paycheck() {
       <Card className="mt-6">
         <CardHeader>
           <div className="flex items-center justify-between w-full">
-            <CardTitle>Paycheck Deductions</CardTitle>
+            <CardTitle>{isSpouse ? "Spouse's Deductions" : 'Paycheck Deductions'}</CardTitle>
             <button
               onClick={() => setShowAddDeduction(!showAddDeduction)}
               className="flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 transition-colors"
@@ -599,7 +895,7 @@ export default function Paycheck() {
       {grossPay > 0 && (
         <Card className="mt-6">
           <CardHeader>
-            <CardTitle>Paycheck Breakdown</CardTitle>
+            <CardTitle>{isSpouse ? "Spouse's Paycheck Breakdown" : 'Paycheck Breakdown'}</CardTitle>
           </CardHeader>
           <div className="space-y-2">
             <div className="flex justify-between text-sm">
@@ -670,6 +966,6 @@ export default function Paycheck() {
           </div>
         </Card>
       )}
-    </div>
+    </>
   )
 }

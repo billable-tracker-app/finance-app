@@ -9,6 +9,14 @@ import {
 } from '../utils'
 import { CONTRIBUTION_LIMITS_2026, IncomeEvent } from '../types'
 
+function getPayPeriodsElapsedForTax(lastPayDate: string, periodsPerYear: number): number {
+  const yearStart = new Date(new Date().getFullYear(), 0, 1)
+  const lastPay = new Date(lastPayDate)
+  const msPerPeriod = (365.25 / periodsPerYear) * 24 * 60 * 60 * 1000
+  const elapsed = Math.floor((lastPay.getTime() - yearStart.getTime()) / msPerPeriod) + 1
+  return Math.max(1, Math.min(elapsed, periodsPerYear))
+}
+
 const EVENT_TYPE_OPTIONS = [
   { value: '1099', label: '1099 Income' },
   { value: 'unemployment', label: 'Unemployment' },
@@ -45,24 +53,69 @@ export default function TaxContributions() {
     [incomeEvents]
   )
 
-  // Pre-tax deductions from paycheck contributions
+  // Pre-tax deductions — project to annual total (not just YTD) since we compare against annual income
   const pre401k = useMemo(() => {
-    const contributions = data.paySchedule?.contributions || []
-    return contributions.reduce((s, c) => {
+    const schedule = data.paySchedule
+    const contributions = schedule?.contributions || []
+    const periodsPerYear = schedule?.periodsPerYear || 26
+    const elapsed = schedule?.lastPayDate ? getPayPeriodsElapsedForTax(schedule.lastPayDate, periodsPerYear) : 0
+    const remaining = periodsPerYear - elapsed
+
+    let total = contributions.reduce((s, c) => {
       const acct = data.accounts.find(a => a.id === c.accountId)
-      if (acct?.type === '401k') return s + (c.ytdContributions || 0)
+      if (acct?.type === '401k') {
+        // Project: YTD + (per-paycheck × remaining periods), capped at 401k limit
+        const projected = (c.ytdContributions || 0) + ((c.amount || 0) * remaining)
+        return s + Math.min(projected, CONTRIBUTION_LIMITS_2026['401k_employee'])
+      }
       return s
     }, 0)
-  }, [data.paySchedule, data.accounts])
+    // Spouse 401k contributions
+    const spouseSchedule = data.spousePaySchedule
+    const spouseContribs = spouseSchedule?.contributions || []
+    const spousePeriodsPerYear = spouseSchedule?.periodsPerYear || 26
+    const spouseElapsed = spouseSchedule?.lastPayDate ? getPayPeriodsElapsedForTax(spouseSchedule.lastPayDate, spousePeriodsPerYear) : 0
+    const spouseRemaining = spousePeriodsPerYear - spouseElapsed
+    total += spouseContribs.reduce((s, c) => {
+      if (c.accountId.toLowerCase().includes('401')) {
+        const projected = (c.ytdContributions || 0) + ((c.amount || 0) * spouseRemaining)
+        return s + Math.min(projected, CONTRIBUTION_LIMITS_2026['401k_employee'])
+      }
+      return s
+    }, 0)
+    return total
+  }, [data.paySchedule, data.spousePaySchedule, data.accounts])
 
   const preHSA = useMemo(() => {
-    const contributions = data.paySchedule?.contributions || []
-    return contributions.reduce((s, c) => {
+    const schedule = data.paySchedule
+    const contributions = schedule?.contributions || []
+    const periodsPerYear = schedule?.periodsPerYear || 26
+    const elapsed = schedule?.lastPayDate ? getPayPeriodsElapsedForTax(schedule.lastPayDate, periodsPerYear) : 0
+    const remaining = periodsPerYear - elapsed
+
+    let total = contributions.reduce((s, c) => {
       const acct = data.accounts.find(a => a.id === c.accountId)
-      if (acct?.type === 'hsa') return s + (c.ytdContributions || 0)
+      if (acct?.type === 'hsa') {
+        const projected = (c.ytdContributions || 0) + ((c.amount || 0) * remaining)
+        return s + Math.min(projected, CONTRIBUTION_LIMITS_2026.hsa_family)
+      }
       return s
     }, 0)
-  }, [data.paySchedule, data.accounts])
+    // Spouse HSA contributions
+    const spouseSchedule = data.spousePaySchedule
+    const spouseContribs = spouseSchedule?.contributions || []
+    const spousePeriodsPerYear = spouseSchedule?.periodsPerYear || 26
+    const spouseElapsed = spouseSchedule?.lastPayDate ? getPayPeriodsElapsedForTax(spouseSchedule.lastPayDate, spousePeriodsPerYear) : 0
+    const spouseRemaining = spousePeriodsPerYear - spouseElapsed
+    total += spouseContribs.reduce((s, c) => {
+      if (c.accountId.toLowerCase().includes('hsa')) {
+        const projected = (c.ytdContributions || 0) + ((c.amount || 0) * spouseRemaining)
+        return s + projected
+      }
+      return s
+    }, 0)
+    return total
+  }, [data.paySchedule, data.spousePaySchedule, data.accounts])
 
   const estimatedPaymentsTotal = useMemo(
     () => (tracker.estimatedPayments || []).reduce((s, p) => s + p.amount, 0),
@@ -72,18 +125,50 @@ export default function TaxContributions() {
   // Use current year's filing status if available, otherwise profile default
   const filingStatus = currentIncome?.filingStatus || data.profile.filingStatus
 
-  // Full tax estimate
-  const taxEstimate = useMemo(() => estimateHouseholdTax({
-    w2Gross: tracker.expectedHouseholdIncome || w2Gross,
-    otherIncome,
-    selfEmploymentIncome,
-    filingStatus,
-    ytdFederalWithheld: tracker.ytdFederalWithheld + otherWithheld,
-    ytdStateWithheld: tracker.ytdStateWithheld,
-    estimatedPaymentsMade: estimatedPaymentsTotal,
-    pre401k,
-    preHSA,
-  }), [w2Gross, otherIncome, selfEmploymentIncome, filingStatus, tracker, estimatedPaymentsTotal, pre401k, preHSA, otherWithheld])
+  // Full tax estimate — project withholding to annual inline
+  const taxEstimate = useMemo(() => {
+    // Project federal/state withholding to full year
+    let projFed = 0
+    let projState = 0
+
+    // Your withholding projection
+    const schedule = data.paySchedule
+    if (schedule?.lastPayDate && schedule?.deductions) {
+      const ppy = schedule.periodsPerYear || 26
+      const elapsed = getPayPeriodsElapsedForTax(schedule.lastPayDate, ppy)
+      const rem = ppy - elapsed
+      for (const d of schedule.deductions) {
+        if (d.category === 'federal_tax') projFed += d.ytdAmount + (d.perPaycheck * rem)
+        if (d.category === 'state_tax') projState += d.ytdAmount + (d.perPaycheck * rem)
+      }
+    }
+
+    // Spouse withholding projection
+    const sp = data.spousePaySchedule
+    if (sp?.lastPayDate && sp?.grossPayPerPeriod && sp?.deductions) {
+      const spPpy = sp.periodsPerYear || 26
+      const spElapsed = getPayPeriodsElapsedForTax(sp.lastPayDate, spPpy)
+      const spRem = spPpy - spElapsed
+      for (const d of sp.deductions) {
+        if (d.category === 'federal_tax') projFed += d.ytdAmount + (d.perPaycheck * spRem)
+        if (d.category === 'state_tax') projState += d.ytdAmount + (d.perPaycheck * spRem)
+      }
+    }
+
+    console.log('[TaxEst] projFed:', projFed, 'projState:', projState, 'pre401k:', pre401k, 'preHSA:', preHSA)
+
+    return estimateHouseholdTax({
+      w2Gross: tracker.expectedHouseholdIncome || w2Gross,
+      otherIncome,
+      selfEmploymentIncome,
+      filingStatus,
+      ytdFederalWithheld: projFed + otherWithheld,
+      ytdStateWithheld: projState,
+      estimatedPaymentsMade: estimatedPaymentsTotal,
+      pre401k,
+      preHSA,
+    })
+  }, [data.paySchedule, data.spousePaySchedule, w2Gross, otherIncome, selfEmploymentIncome, filingStatus, tracker, estimatedPaymentsTotal, pre401k, preHSA, otherWithheld])
 
   // Tax brackets visualization
   const taxBrackets = useMemo(() => {
@@ -249,9 +334,9 @@ export default function TaxContributions() {
           {/* W2 Withholding */}
           <Card>
             <CardHeader>
-              <CardTitle>W2 Withholding (YTD)</CardTitle>
+              <CardTitle>Household W2 Withholding (YTD)</CardTitle>
             </CardHeader>
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-4 gap-4 mb-4">
               <Input
                 label="Expected Household Income"
                 type="number"
@@ -260,27 +345,58 @@ export default function TaxContributions() {
                 prefix="$"
               />
               <Input
-                label="Federal Withheld"
+                label="Federal Withheld (Combined)"
                 type="number"
                 value={tracker.ytdFederalWithheld || ''}
                 onChange={v => updateTracker({ ytdFederalWithheld: Number(v) || 0 })}
                 prefix="$"
               />
               <Input
-                label="State Withheld"
+                label="State Withheld (Combined)"
                 type="number"
                 value={tracker.ytdStateWithheld || ''}
                 onChange={v => updateTracker({ ytdStateWithheld: Number(v) || 0 })}
                 prefix="$"
               />
               <Input
-                label="FICA (SS + Medicare)"
+                label="FICA (Combined)"
                 type="number"
                 value={tracker.ytdFICA || ''}
                 onChange={v => updateTracker({ ytdFICA: Number(v) || 0 })}
                 prefix="$"
               />
             </div>
+            {filingStatus === 'married_jointly' && (
+              <div className="bg-slate-50 rounded-lg p-3">
+                <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide mb-2">Withholding Sources</p>
+                <div className="grid grid-cols-4 gap-4 text-xs">
+                  <div>
+                    <p className="text-slate-400">Your Federal</p>
+                    <p className="font-semibold text-slate-700">
+                      {formatCurrency((data.paySchedule?.deductions || []).filter(d => d.category === 'federal_tax').reduce((s, d) => s + d.ytdAmount, 0))}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Spouse Federal</p>
+                    <p className="font-semibold text-slate-700">
+                      {formatCurrency((data.spousePaySchedule?.deductions || []).filter(d => d.category === 'federal_tax').reduce((s, d) => s + d.ytdAmount, 0))}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Your State</p>
+                    <p className="font-semibold text-slate-700">
+                      {formatCurrency((data.paySchedule?.deductions || []).filter(d => d.category === 'state_tax').reduce((s, d) => s + d.ytdAmount, 0))}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Spouse State</p>
+                    <p className="font-semibold text-slate-700">
+                      {formatCurrency((data.spousePaySchedule?.deductions || []).filter(d => d.category === 'state_tax').reduce((s, d) => s + d.ytdAmount, 0))}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </Card>
 
           {/* 1099 / Other Income Events */}
