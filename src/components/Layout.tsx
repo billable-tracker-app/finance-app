@@ -12,6 +12,7 @@ import {
   Banknote,
   LineChart,
   CreditCard,
+  Scale,
   MessageCircle,
   Settings,
   Download,
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
   { to: '/portfolio', label: 'Portfolio', icon: LineChart },
   { to: '/debt', label: 'Debt', icon: CreditCard },
   { to: '/paycheck', label: 'Paycheck', icon: Banknote },
+  { to: '/biglaw', label: 'BigLaw Comp', icon: Scale },
 
   { to: '/chat', label: 'AI Assistant', icon: MessageCircle },
   { to: '/settings', label: 'Settings', icon: Settings },

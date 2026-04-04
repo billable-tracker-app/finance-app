@@ -12,6 +12,7 @@ import Paycheck from './pages/Paycheck'
 
 import Portfolio from './pages/Portfolio'
 import Debt from './pages/Debt'
+import BigLawComp from './pages/BigLawComp'
 import Chat from './pages/Chat'
 import Settings from './pages/Settings'
 
@@ -30,6 +31,7 @@ export default function App() {
           <Route path="/paycheck" element={<Paycheck />} />
           <Route path="/portfolio" element={<Portfolio />} />
           <Route path="/debt" element={<Debt />} />
+          <Route path="/biglaw" element={<BigLawComp />} />
 
           <Route path="/chat" element={<Chat />} />
           <Route path="/settings" element={<Settings />} />
