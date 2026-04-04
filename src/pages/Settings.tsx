@@ -43,10 +43,15 @@ export default function Settings() {
       id: generateId(),
       name: newLiability.name || '',
       type: (newLiability.type as Liability['type']) || 'other',
+      lender: '',
       balance: Number(newLiability.balance) || 0,
       interestRate: Number(newLiability.interestRate) || 0,
       monthlyPayment: Number(newLiability.monthlyPayment) || 0,
       originalBalance: Number(newLiability.originalBalance) || 0,
+      originationDate: '',
+      maturityDate: '',
+      autopay: false,
+      notes: '',
     }
     dispatch({ type: 'ADD_LIABILITY', payload: liability })
     setNewLiability({ name: '', type: 'mortgage', balance: 0, interestRate: 0, monthlyPayment: 0, originalBalance: 0 })

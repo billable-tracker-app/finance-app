@@ -11,6 +11,7 @@ import Allocation from './pages/Allocation'
 import Paycheck from './pages/Paycheck'
 
 import Portfolio from './pages/Portfolio'
+import Debt from './pages/Debt'
 import Chat from './pages/Chat'
 import Settings from './pages/Settings'
 
@@ -28,6 +29,7 @@ export default function App() {
           <Route path="/allocation" element={<Allocation />} />
           <Route path="/paycheck" element={<Paycheck />} />
           <Route path="/portfolio" element={<Portfolio />} />
+          <Route path="/debt" element={<Debt />} />
 
           <Route path="/chat" element={<Chat />} />
           <Route path="/settings" element={<Settings />} />

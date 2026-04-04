@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Updates
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  // W2 storage
+  saveW2: (year, base64Data) => ipcRenderer.invoke('save-w2', year, base64Data),
+  getW2Path: (year) => ipcRenderer.invoke('get-w2-path', year),
+  // Document storage
+  saveDebtDoc: (debtId, base64Data, filename) => ipcRenderer.invoke('save-debt-doc', debtId, base64Data, filename),
+  openFile: (relativePath) => ipcRenderer.invoke('open-file', relativePath),
   // Price feeds
   fetchStockQuotes: (symbols) => ipcRenderer.invoke('fetch-stock-quotes', symbols),
   fetchCryptoPrices: (coinIds) => ipcRenderer.invoke('fetch-crypto-prices', coinIds),

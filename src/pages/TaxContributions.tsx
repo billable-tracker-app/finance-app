@@ -69,22 +69,25 @@ export default function TaxContributions() {
     [tracker.estimatedPayments]
   )
 
+  // Use current year's filing status if available, otherwise profile default
+  const filingStatus = currentIncome?.filingStatus || data.profile.filingStatus
+
   // Full tax estimate
   const taxEstimate = useMemo(() => estimateHouseholdTax({
     w2Gross: tracker.expectedHouseholdIncome || w2Gross,
     otherIncome,
     selfEmploymentIncome,
-    filingStatus: data.profile.filingStatus,
+    filingStatus,
     ytdFederalWithheld: tracker.ytdFederalWithheld + otherWithheld,
     ytdStateWithheld: tracker.ytdStateWithheld,
     estimatedPaymentsMade: estimatedPaymentsTotal,
     pre401k,
     preHSA,
-  }), [w2Gross, otherIncome, selfEmploymentIncome, data.profile.filingStatus, tracker, estimatedPaymentsTotal, pre401k, preHSA, otherWithheld])
+  }), [w2Gross, otherIncome, selfEmploymentIncome, filingStatus, tracker, estimatedPaymentsTotal, pre401k, preHSA, otherWithheld])
 
   // Tax brackets visualization
   const taxBrackets = useMemo(() => {
-    const brackets = getFederalTaxBrackets2026(data.profile.filingStatus)
+    const brackets = getFederalTaxBrackets2026(filingStatus)
     return brackets.map(bracket => {
       const width = bracket.max === Infinity ? 200000 : bracket.max - bracket.min
       const filled = Math.max(0, Math.min(taxEstimate.taxableIncome - bracket.min, width))
@@ -97,7 +100,7 @@ export default function TaxContributions() {
         isCurrentBracket: taxEstimate.taxableIncome > bracket.min && taxEstimate.taxableIncome <= (bracket.max === Infinity ? Infinity : bracket.max),
       }
     })
-  }, [taxEstimate.taxableIncome, data.profile.filingStatus])
+  }, [taxEstimate.taxableIncome, filingStatus])
 
   // Contribution limit tracking
   const contributionStatus = useMemo(() => {
@@ -189,7 +192,7 @@ export default function TaxContributions() {
                 }
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Based on {formatCurrency(taxEstimate.totalIncome)} projected household income ({data.profile.filingStatus.replace('_', ' ')})
+                Based on {formatCurrency(taxEstimate.totalIncome)} projected household income ({filingStatus.replace('_', ' ')})
               </p>
             </div>
           </div>

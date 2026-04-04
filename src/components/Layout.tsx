@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
+import { usePriceRefresh } from '../usePriceRefresh'
 import {
   LayoutDashboard,
   Wallet,
@@ -10,6 +11,7 @@ import {
   PieChart,
   Banknote,
   LineChart,
+  CreditCard,
   MessageCircle,
   Settings,
   Download,
@@ -25,6 +27,7 @@ const NAV_ITEMS = [
   { to: '/tax', label: 'Tax & Limits', icon: Receipt },
   { to: '/allocation', label: 'Allocation', icon: PieChart },
   { to: '/portfolio', label: 'Portfolio', icon: LineChart },
+  { to: '/debt', label: 'Debt', icon: CreditCard },
   { to: '/paycheck', label: 'Paycheck', icon: Banknote },
 
   { to: '/chat', label: 'AI Assistant', icon: MessageCircle },
@@ -42,6 +45,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation()
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [dismissed, setDismissed] = useState(false)
+
+  // Auto-refresh portfolio prices on startup + every 15 min
+  usePriceRefresh()
 
   useEffect(() => {
     if (window.electronAPI?.checkForUpdates) {

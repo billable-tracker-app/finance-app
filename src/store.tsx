@@ -12,10 +12,14 @@ declare global {
       getDataPath: () => Promise<string>
       ollamaChat: (messages: { role: string; content: string }[], model?: string) => Promise<string>
       ollamaVision: (prompt: string, imageBase64: string, model?: string) => Promise<string>
+      saveW2: (year: number, base64Data: string) => Promise<string | null>
+      getW2Path: (year: number) => Promise<string | null>
+      saveDebtDoc: (debtId: string, base64Data: string, filename: string) => Promise<string | null>
+      openFile: (relativePath: string) => Promise<boolean>
       fetchStockQuotes: (symbols: string[]) => Promise<Record<string, { price: number; change: number; changePercent: number; name: string }>>
       fetchCryptoPrices: (coinIds: string[]) => Promise<Record<string, { usd: number; usd_24h_change: number }>>
       searchCrypto: (query: string) => Promise<{ id: string; symbol: string; name: string }[]>
-      fetchWalletBalance: (address: string, chain: string) => Promise<{ balance: number; nativeToken: string; tokenPrice: number; valueUSD: number }>
+      fetchWalletBalance: (address: string, chain: string) => Promise<{ balance: number; nativeToken: string; tokenPrice: number; valueUSD: number; tokens?: { symbol: string; name: string; balance: number; price: number; valueUSD: number }[] }>
       getSystemMemory: () => Promise<number>
       listOllamaModels: () => Promise<{ name: string; size: number; modified: string }[]>
       checkOllamaStatus: () => Promise<boolean>

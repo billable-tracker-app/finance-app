@@ -45,6 +45,14 @@ export interface Holding {
 
 export type WalletChain = 'ethereum' | 'bitcoin' | 'solana' | 'polygon' | 'arbitrum' | 'base'
 
+export interface WalletToken {
+  symbol: string
+  name: string
+  balance: number
+  price: number
+  valueUSD: number
+}
+
 export interface CryptoWallet {
   address: string
   chain: WalletChain
@@ -52,6 +60,7 @@ export interface CryptoWallet {
   lastBalance: number // in native token
   lastValueUSD: number
   lastUpdated: string
+  tokens: WalletToken[]
 }
 
 export interface Account {
@@ -118,10 +127,16 @@ export interface Liability {
   id: string
   name: string
   type: 'mortgage' | 'student_loan' | 'car_loan' | 'credit_card' | 'other'
+  lender: string
   balance: number
   interestRate: number
   monthlyPayment: number
   originalBalance: number
+  originationDate: string // ISO date
+  maturityDate: string // ISO date
+  autopay: boolean
+  notes: string
+  documentPath?: string // relative path in FinanceApp dir to attached PDF
 }
 
 export interface PaycheckContribution {

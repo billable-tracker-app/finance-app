@@ -93,9 +93,20 @@ export default function Income() {
     setForm(updated)
   }
 
+  // Get the most recent filing status — latest year's status, or profile default
+  const latestFilingStatus = useMemo(() => {
+    if (sortedYears.length > 0) return sortedYears[0].filingStatus
+    return data.profile.filingStatus
+  }, [sortedYears, data.profile.filingStatus])
+
+  const latestState = useMemo(() => {
+    if (sortedYears.length > 0) return sortedYears[0].state
+    return data.profile.state
+  }, [sortedYears, data.profile.state])
+
   function openAdd() {
     setEditing(false)
-    setForm({ ...EMPTY_INCOME, year: currentYear, filingStatus: data.profile.filingStatus, state: data.profile.state })
+    setForm({ ...EMPTY_INCOME, year: currentYear, filingStatus: latestFilingStatus, state: latestState })
     setModalOpen(true)
   }
 
@@ -132,80 +143,42 @@ export default function Income() {
         dispatch({ type: 'ADD_INCOME_YEAR', payload: numericForm })
       }
     }
+
+    // If this is the current or latest year, sync filing status to profile
+    // so tax page and future years pick it up automatically
+    const isLatestYear = !data.incomeYears.some(y => y.year > numericForm.year)
+    if (isLatestYear && numericForm.filingStatus !== data.profile.filingStatus) {
+      dispatch({ type: 'UPDATE_PROFILE', payload: { filingStatus: numericForm.filingStatus } })
+    }
+
     setModalOpen(false)
   }
+
+  const [w2Saved, setW2Saved] = useState(false)
 
   const handleW2Upload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
     try {
-      const pdfjsLib = await import('pdfjs-dist')
-      pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`
-
-      const arrayBuffer = await file.arrayBuffer()
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
-      let fullText = ''
-
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i)
-        const textContent = await page.getTextContent()
-        const pageText = textContent.items.map((item: any) => item.str).join(' ')
-        fullText += pageText + '\n'
-      }
-
-      const extractNumber = (patterns: RegExp[]): number => {
-        for (const pattern of patterns) {
-          const match = fullText.match(pattern)
-          if (match) {
-            const num = parseFloat(match[1].replace(/,/g, ''))
-            if (!isNaN(num)) return num
-          }
+      if (window.electronAPI?.saveW2) {
+        const arrayBuffer = await file.arrayBuffer()
+        const base64 = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)))
+        const savedPath = await window.electronAPI.saveW2(form.year, base64)
+        if (savedPath) {
+          updateForm({ w2Uploaded: true })
+          setW2Saved(true)
         }
-        return 0
+      } else {
+        // Web fallback — just mark as uploaded
+        updateForm({ w2Uploaded: true })
+        setW2Saved(true)
       }
-
-      const wages = extractNumber([
-        /wages.*?tips.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /box\s*1.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /[\$]?\s*([\d,]+\.?\d{2})\s+federal\s+income/i,
-      ])
-
-      const fedTax = extractNumber([
-        /federal\s+income\s+tax.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /box\s*2.*?[\$]?\s*([\d,]+\.?\d*)/i,
-      ])
-
-      const ssTax = extractNumber([
-        /social\s+security\s+tax.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /box\s*4.*?[\$]?\s*([\d,]+\.?\d*)/i,
-      ])
-
-      const medicareTax = extractNumber([
-        /medicare\s+tax.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /box\s*6.*?[\$]?\s*([\d,]+\.?\d*)/i,
-      ])
-
-      const stateTax = extractNumber([
-        /state\s+income\s+tax.*?[\$]?\s*([\d,]+\.?\d*)/i,
-        /box\s*17.*?[\$]?\s*([\d,]+\.?\d*)/i,
-      ])
-
-      const extracted: Partial<IncomeYear> = {
-        grossIncome: wages,
-        federalTax: fedTax,
-        socialSecurity: ssTax,
-        medicare: medicareTax,
-        stateTax: stateTax,
-        w2Uploaded: true,
-      }
-
-      updateForm(extracted)
     } catch (err) {
-      console.error('PDF parsing failed:', err)
-      alert('Could not parse the PDF. Please enter values manually.')
+      console.error('W2 save failed:', err)
+      alert('Could not save the W2 PDF.')
     }
-  }, [form])
+  }, [form.year])
 
   return (
     <div>
@@ -359,11 +332,23 @@ export default function Income() {
           {/* W2 Upload */}
           <div className="border-2 border-dashed border-slate-200 rounded-lg p-4 text-center hover:border-brand-300 transition-colors">
             <FileText size={20} className="mx-auto text-slate-400 mb-2" />
-            <p className="text-xs text-slate-600 mb-2">Upload W2 PDF to auto-fill</p>
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 cursor-pointer hover:text-brand-700">
-              <Upload size={12} /> Choose File
-              <input type="file" accept=".pdf" onChange={handleW2Upload} className="hidden" />
-            </label>
+            {w2Saved || form.w2Uploaded ? (
+              <>
+                <p className="text-xs text-green-600 font-medium mb-1">W2 saved for reference</p>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer hover:text-brand-600">
+                  <Upload size={12} /> Replace
+                  <input type="file" accept=".pdf" onChange={handleW2Upload} className="hidden" />
+                </label>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 mb-2">Save W2 PDF for reference</p>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 cursor-pointer hover:text-brand-700">
+                  <Upload size={12} /> Choose File
+                  <input type="file" accept=".pdf" onChange={handleW2Upload} className="hidden" />
+                </label>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

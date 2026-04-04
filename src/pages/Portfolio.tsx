@@ -1,20 +1,10 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
-import { LineChart, Plus, RefreshCw, Trash2, Wallet, TrendingUp, TrendingDown, ExternalLink } from 'lucide-react'
+import { LineChart, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
 import { useStore } from '../store'
 import { Card, CardHeader, CardTitle, PageHeader, Button, Input, Select, Modal } from '../components/Card'
-import { formatCurrency, formatPercent, generateId } from '../utils'
+import { formatCurrency, generateId } from '../utils'
 import { Account, Holding, CryptoWallet, WalletChain, ACCOUNT_TYPE_LABELS, AccountType } from '../types'
-
-// Common crypto ticker → CoinGecko ID mapping
-const CRYPTO_ID_MAP: Record<string, string> = {
-  BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', ADA: 'cardano',
-  DOT: 'polkadot', AVAX: 'avalanche-2', MATIC: 'matic-network',
-  LINK: 'chainlink', UNI: 'uniswap', AAVE: 'aave', XRP: 'ripple',
-  DOGE: 'dogecoin', SHIB: 'shiba-inu', LTC: 'litecoin', ATOM: 'cosmos',
-  NEAR: 'near', APT: 'aptos', ARB: 'arbitrum', OP: 'optimism',
-  SUI: 'sui', SEI: 'sei-network', TIA: 'celestia', INJ: 'injective-protocol',
-  PEPE: 'pepe', WIF: 'dogwifcoin', BONK: 'bonk',
-}
+import { CRYPTO_ID_MAP, usePriceRefresh } from '../usePriceRefresh'
 
 const CHAIN_OPTIONS: { value: WalletChain; label: string }[] = [
   { value: 'ethereum', label: 'Ethereum' },
@@ -45,138 +35,48 @@ export default function Portfolio() {
   const [walletForm, setWalletForm] = useState({ address: '', chain: 'ethereum' as WalletChain, label: '' })
 
   const isElectron = !!window.electronAPI?.fetchStockQuotes
+  const { refreshPrices: globalRefresh } = usePriceRefresh()
 
-  // Collect all holdings across accounts
-  const allHoldings = useMemo(() => {
-    const holdings: { account: Account; holding: Holding }[] = []
+  // Collect all holdings, split into stocks vs crypto
+  const { stockHoldings, cryptoHoldings } = useMemo(() => {
+    const stocks: { account: Account; holding: Holding }[] = []
+    const crypto: { account: Account; holding: Holding }[] = []
     data.accounts.forEach(a => {
-      (a.holdings || []).forEach(h => holdings.push({ account: a, holding: h }))
+      (a.holdings || []).forEach(h => {
+        if (isCryptoSymbol(h.symbol) || a.type === 'crypto' || a.type === 'crypto_wallet') {
+          crypto.push({ account: a, holding: h })
+        } else {
+          stocks.push({ account: a, holding: h })
+        }
+      })
     })
-    return holdings
+    return { stockHoldings: stocks, cryptoHoldings: crypto }
   }, [data.accounts])
 
-  // Collect all wallets
-  const allWallets = useMemo(() => {
-    const wallets: { account: Account; wallet: CryptoWallet }[] = []
-    data.accounts.forEach(a => {
-      (a.wallets || []).forEach(w => wallets.push({ account: a, wallet: w }))
-    })
-    return wallets
-  }, [data.accounts])
+  const allHoldings = useMemo(() => [...stockHoldings, ...cryptoHoldings], [stockHoldings, cryptoHoldings])
 
   // Totals
   const totalHoldingsValue = useMemo(
     () => allHoldings.reduce((s, h) => s + (h.holding.lastPrice * h.holding.shares), 0),
     [allHoldings]
   )
-  const totalCostBasis = useMemo(
-    () => allHoldings.reduce((s, h) => s + h.holding.costBasis, 0),
-    [allHoldings]
+  const totalStockValue = useMemo(
+    () => stockHoldings.reduce((s, h) => s + (h.holding.lastPrice * h.holding.shares), 0),
+    [stockHoldings]
   )
-  const totalWalletValue = useMemo(
-    () => allWallets.reduce((s, w) => s + w.wallet.lastValueUSD, 0),
-    [allWallets]
+  const totalCryptoValue = useMemo(
+    () => cryptoHoldings.reduce((s, h) => s + (h.holding.lastPrice * h.holding.shares), 0),
+    [cryptoHoldings]
   )
-  const totalGainLoss = totalHoldingsValue - totalCostBasis
-  const totalGainPct = totalCostBasis > 0 ? (totalGainLoss / totalCostBasis) * 100 : 0
-  const grandTotal = totalHoldingsValue + totalWalletValue
 
   // Refresh all prices
   const refreshPrices = useCallback(async () => {
     if (!isElectron) return
     setRefreshing(true)
-
-    try {
-      // Separate stock and crypto symbols
-      const stockSymbols: string[] = []
-      const cryptoSymbols: Map<string, string> = new Map() // symbol → coinGeckoId
-
-      allHoldings.forEach(({ holding }) => {
-        const upper = holding.symbol.toUpperCase()
-        if (CRYPTO_ID_MAP[upper]) {
-          cryptoSymbols.set(upper, CRYPTO_ID_MAP[upper])
-        } else {
-          stockSymbols.push(upper)
-        }
-      })
-
-      // Fetch stock quotes
-      let stockPrices: Record<string, { price: number }> = {}
-      if (stockSymbols.length > 0) {
-        stockPrices = await window.electronAPI!.fetchStockQuotes(stockSymbols)
-      }
-
-      // Fetch crypto prices
-      let cryptoPrices: Record<string, { usd: number }> = {}
-      if (cryptoSymbols.size > 0) {
-        cryptoPrices = await window.electronAPI!.fetchCryptoPrices([...cryptoSymbols.values()])
-      }
-
-      // Update holdings in accounts
-      const now = new Date().toISOString()
-      const updatedAccounts = data.accounts.map(account => {
-        if (!account.holdings?.length && !account.wallets?.length) return account
-
-        const updatedHoldings = (account.holdings || []).map(h => {
-          const upper = h.symbol.toUpperCase()
-          let newPrice = h.lastPrice
-
-          if (CRYPTO_ID_MAP[upper] && cryptoPrices[CRYPTO_ID_MAP[upper]]) {
-            newPrice = cryptoPrices[CRYPTO_ID_MAP[upper]].usd
-          } else if (stockPrices[upper]) {
-            newPrice = stockPrices[upper].price
-          }
-
-          return { ...h, lastPrice: newPrice, lastUpdated: now }
-        })
-
-        return { ...account, holdings: updatedHoldings }
-      })
-
-      // Fetch wallet balances
-      for (const account of updatedAccounts) {
-        if (!account.wallets?.length) continue
-        const updatedWallets = await Promise.all(
-          account.wallets.map(async (w) => {
-            try {
-              const result = await window.electronAPI!.fetchWalletBalance(w.address, w.chain)
-              return { ...w, lastBalance: result.balance, lastValueUSD: result.valueUSD, lastUpdated: now }
-            } catch {
-              return w
-            }
-          })
-        )
-        account.wallets = updatedWallets
-      }
-
-      // Update account balances to include holdings + wallets value
-      updatedAccounts.forEach(account => {
-        const holdingsVal = (account.holdings || []).reduce((s, h) => s + h.lastPrice * h.shares, 0)
-        const walletsVal = (account.wallets || []).reduce((s, w) => s + w.lastValueUSD, 0)
-        if (holdingsVal > 0 || walletsVal > 0) {
-          account.balance = holdingsVal + walletsVal
-        }
-      })
-
-      // Dispatch all updates
-      updatedAccounts.forEach(account => {
-        dispatch({ type: 'UPDATE_ACCOUNT', payload: account })
-      })
-
-      setLastRefresh(new Date().toLocaleTimeString())
-    } catch (e) {
-      console.error('Refresh failed:', e)
-    }
-
+    await globalRefresh()
+    setLastRefresh(new Date().toLocaleTimeString())
     setRefreshing(false)
-  }, [allHoldings, allWallets, data.accounts, dispatch, isElectron])
-
-  // Auto-refresh on mount
-  useEffect(() => {
-    if (isElectron && allHoldings.length + allWallets.length > 0) {
-      refreshPrices()
-    }
-  }, []) // Only on mount
+  }, [globalRefresh, isElectron])
 
   // Add holding
   function addHolding() {
@@ -265,6 +165,7 @@ export default function Portfolio() {
         lastBalance: 0,
         lastValueUSD: 0,
         lastUpdated: '',
+        tokens: [],
       }
       dispatch({
         type: 'ADD_ACCOUNT',
@@ -300,6 +201,7 @@ export default function Portfolio() {
       lastBalance: 0,
       lastValueUSD: 0,
       lastUpdated: '',
+      tokens: [],
     }
 
     dispatch({
@@ -392,10 +294,7 @@ export default function Portfolio() {
               <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
               {refreshing ? 'Refreshing...' : 'Refresh Prices'}
             </Button>
-            <Button variant="secondary" onClick={() => { setWalletAccountId(data.accounts[0]?.id || ''); setWalletModal(true) }}>
-              <Wallet size={13} /> Add Wallet
-            </Button>
-            <Button onClick={() => { setHoldingAccountId(data.accounts[0]?.id || ''); setHoldingModal(true) }}>
+<Button onClick={() => { setHoldingAccountId(data.accounts[0]?.id || ''); setHoldingModal(true) }}>
               <Plus size={13} /> Add Holding
             </Button>
           </div>
@@ -409,114 +308,68 @@ export default function Portfolio() {
       )}
 
       {/* Summary cards */}
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-3 gap-4 mb-6">
         <Card>
           <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Total Portfolio</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1">{formatCurrency(grandTotal)}</p>
-          <p className="text-xs text-slate-500">
-            {allHoldings.length} holdings · {allWallets.length} wallets
-          </p>
+          <p className="text-2xl font-bold text-slate-900 mt-1">{formatCurrency(totalHoldingsValue)}</p>
+          <p className="text-xs text-slate-500">{allHoldings.length} positions</p>
         </Card>
         <Card>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Holdings Value</p>
-          <p className="text-2xl font-bold text-brand-600 mt-1">{formatCurrency(totalHoldingsValue)}</p>
-          <p className="text-xs text-slate-500">cost basis: {formatCurrency(totalCostBasis)}</p>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Stocks / Funds</p>
+          <p className="text-2xl font-bold text-blue-600 mt-1">{formatCurrency(totalStockValue)}</p>
+          <p className="text-xs text-slate-500">{stockHoldings.length} positions</p>
         </Card>
         <Card>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Total Gain/Loss</p>
-          <p className={`text-2xl font-bold mt-1 ${totalGainLoss >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
-            {totalGainLoss >= 0 ? '+' : ''}{formatCurrency(totalGainLoss)}
-          </p>
-          <p className={`text-xs ${totalGainLoss >= 0 ? 'text-emerald-500' : 'text-red-400'}`}>
-            {totalGainLoss >= 0 ? '+' : ''}{formatPercent(totalGainPct)}
-          </p>
-        </Card>
-        <Card>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Wallet Value</p>
-          <p className="text-2xl font-bold text-indigo-600 mt-1">{formatCurrency(totalWalletValue)}</p>
-          <p className="text-xs text-slate-500">{allWallets.length} connected</p>
+          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Crypto</p>
+          <p className="text-2xl font-bold text-purple-600 mt-1">{formatCurrency(totalCryptoValue)}</p>
+          <p className="text-xs text-slate-500">{cryptoHoldings.length} positions</p>
         </Card>
       </div>
 
-      {/* Holdings table */}
+      {/* Stocks table */}
       <Card className="mb-6">
         <CardHeader>
-          <CardTitle>Holdings</CardTitle>
-          <span className="text-xs text-slate-400">{allHoldings.length} positions</span>
+          <CardTitle>Stocks & Funds</CardTitle>
+          <span className="text-xs text-slate-400">{stockHoldings.length} positions</span>
         </CardHeader>
 
-        {allHoldings.length === 0 ? (
+        {stockHoldings.length === 0 ? (
           <div className="text-center py-10">
             <LineChart size={24} className="mx-auto text-slate-300 mb-2" />
-            <p className="text-sm text-slate-400">No holdings yet. Add stock or crypto positions to track.</p>
+            <p className="text-sm text-slate-400">No stock holdings yet.</p>
           </div>
         ) : (
           <div>
             <div className="grid grid-cols-12 gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100">
               <div className="col-span-2">Symbol</div>
-              <div className="col-span-2">Account</div>
-              <div className="col-span-1 text-right">Shares</div>
-              <div className="col-span-1 text-right">Price</div>
+              <div className="col-span-3">Account</div>
+              <div className="col-span-2 text-right">Shares</div>
+              <div className="col-span-2 text-right">Price</div>
               <div className="col-span-2 text-right">Value</div>
-              <div className="col-span-1 text-right">Cost</div>
-              <div className="col-span-2 text-right">Gain/Loss</div>
               <div className="col-span-1"></div>
             </div>
 
-            {allHoldings.map(({ account, holding }) => {
+            {stockHoldings.map(({ account, holding }) => {
               const value = holding.lastPrice * holding.shares
-              const gain = value - holding.costBasis
-              const gainPct = holding.costBasis > 0 ? (gain / holding.costBasis) * 100 : 0
-              const isCrypto = isCryptoSymbol(holding.symbol)
-
               return (
                 <div key={`${account.id}-${holding.symbol}`} className="grid grid-cols-12 gap-2 px-3 py-2.5 items-center border-b border-slate-50 last:border-0">
                   <div className="col-span-2">
-                    <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
-                        isCrypto ? 'bg-purple-50 text-purple-600' : 'bg-blue-50 text-blue-600'
-                      }`}>
-                        {isCrypto ? 'CRYPTO' : 'STOCK'}
-                      </span>
-                      <span className="text-sm font-bold text-slate-800">{holding.symbol}</span>
-                    </div>
+                    <span className="text-sm font-bold text-slate-800">{holding.symbol}</span>
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-3">
                     <p className="text-xs text-slate-500 truncate">{account.name}</p>
                   </div>
-                  <div className="col-span-1 text-right">
-                    <p className="text-xs font-medium text-slate-700">{holding.shares.toLocaleString()}</p>
-                  </div>
-                  <div className="col-span-1 text-right">
-                    <p className="text-xs text-slate-700">
-                      {holding.lastPrice > 0 ? formatCurrency(holding.lastPrice) : '—'}
-                    </p>
+                  <div className="col-span-2 text-right">
+                    <p className="text-xs font-medium text-slate-700">{holding.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</p>
                   </div>
                   <div className="col-span-2 text-right">
-                    <p className="text-sm font-semibold text-slate-800">
-                      {holding.lastPrice > 0 ? formatCurrency(value) : '—'}
-                    </p>
-                  </div>
-                  <div className="col-span-1 text-right">
-                    <p className="text-xs text-slate-500">{formatCurrency(holding.costBasis)}</p>
+                    <p className="text-xs text-slate-700">{holding.lastPrice > 0 ? formatCurrency(holding.lastPrice) : '—'}</p>
                   </div>
                   <div className="col-span-2 text-right">
-                    {holding.lastPrice > 0 ? (
-                      <div className="flex items-center justify-end gap-1">
-                        {gain >= 0 ? <TrendingUp size={11} className="text-emerald-500" /> : <TrendingDown size={11} className="text-red-500" />}
-                        <span className={`text-xs font-semibold ${gain >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
-                          {gain >= 0 ? '+' : ''}{formatCurrency(gain)} ({gainPct >= 0 ? '+' : ''}{gainPct.toFixed(1)}%)
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-slate-300">—</span>
-                    )}
+                    <p className="text-sm font-semibold text-slate-800">{holding.lastPrice > 0 ? formatCurrency(value) : '—'}</p>
                   </div>
                   <div className="col-span-1 text-right">
-                    <button
-                      onClick={() => removeHolding(account.id, holding.symbol)}
-                      className="p-1 rounded hover:bg-red-50 text-slate-300 hover:text-red-500"
-                    >
+                    <button onClick={() => removeHolding(account.id, holding.symbol)} className="p-1 rounded hover:bg-red-50 text-slate-300 hover:text-red-500">
                       <Trash2 size={12} />
                     </button>
                   </div>
@@ -527,55 +380,61 @@ export default function Portfolio() {
         )}
       </Card>
 
-      {/* Wallets */}
-      <Card>
+      {/* Crypto table */}
+      <Card className="mb-6">
         <CardHeader>
-          <CardTitle>Crypto Wallets</CardTitle>
-          <span className="text-xs text-slate-400">{allWallets.length} wallets</span>
+          <CardTitle>Crypto</CardTitle>
+          <span className="text-xs text-slate-400">{cryptoHoldings.length} positions</span>
         </CardHeader>
 
-        {allWallets.length === 0 ? (
+        {cryptoHoldings.length === 0 ? (
           <div className="text-center py-10">
             <Wallet size={24} className="mx-auto text-slate-300 mb-2" />
-            <p className="text-sm text-slate-400">No wallets connected. Add a wallet address to auto-track balances.</p>
+            <p className="text-sm text-slate-400">No crypto holdings yet.</p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {allWallets.map(({ account, wallet }) => (
-              <div key={`${account.id}-${wallet.address}`} className="flex items-center justify-between py-3 px-3 border-b border-slate-50 last:border-0">
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-indigo-50 text-indigo-600 uppercase">
-                    {wallet.chain}
-                  </span>
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">{wallet.label}</p>
-                    <p className="text-[10px] text-slate-400 font-mono">
-                      {wallet.address.slice(0, 8)}...{wallet.address.slice(-6)}
-                    </p>
+          <div>
+            <div className="grid grid-cols-12 gap-2 px-3 py-2 text-[10px] font-medium text-slate-500 uppercase tracking-wide border-b border-slate-100">
+              <div className="col-span-2">Token</div>
+              <div className="col-span-3">Wallet / Exchange</div>
+              <div className="col-span-2 text-right">Amount</div>
+              <div className="col-span-2 text-right">Price</div>
+              <div className="col-span-2 text-right">Value</div>
+              <div className="col-span-1"></div>
+            </div>
+
+            {cryptoHoldings.map(({ account, holding }) => {
+              const value = holding.lastPrice * holding.shares
+              if (value < 20 && holding.lastPrice > 0) return null
+              return (
+                <div key={`${account.id}-${holding.symbol}`} className="grid grid-cols-12 gap-2 px-3 py-2.5 items-center border-b border-slate-50 last:border-0">
+                  <div className="col-span-2">
+                    <span className="text-sm font-bold text-purple-700">{holding.symbol}</span>
+                  </div>
+                  <div className="col-span-3">
+                    <p className="text-xs text-slate-500 truncate">{account.name}</p>
+                  </div>
+                  <div className="col-span-2 text-right">
+                    <p className="text-xs font-medium text-slate-700">{holding.shares < 1 ? holding.shares.toPrecision(4) : holding.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</p>
+                  </div>
+                  <div className="col-span-2 text-right">
+                    <p className="text-xs text-slate-700">{holding.lastPrice > 0 ? formatCurrency(holding.lastPrice) : '—'}</p>
+                  </div>
+                  <div className="col-span-2 text-right">
+                    <p className="text-sm font-semibold text-slate-800">{holding.lastPrice > 0 ? formatCurrency(value) : '—'}</p>
+                  </div>
+                  <div className="col-span-1 text-right">
+                    <button onClick={() => removeHolding(account.id, holding.symbol)} className="p-1 rounded hover:bg-red-50 text-slate-300 hover:text-red-500">
+                      <Trash2 size={12} />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-4">
-                  <div className="text-right">
-                    <p className="text-xs text-slate-500">
-                      {wallet.lastBalance > 0 ? `${wallet.lastBalance.toFixed(4)} ${wallet.chain === 'bitcoin' ? 'BTC' : wallet.chain === 'solana' ? 'SOL' : 'ETH'}` : 'Not fetched'}
-                    </p>
-                    <p className="text-sm font-bold text-slate-800">
-                      {wallet.lastValueUSD > 0 ? formatCurrency(wallet.lastValueUSD) : '—'}
-                    </p>
-                  </div>
-                  <div className="text-xs text-slate-400">{account.name}</div>
-                  <button
-                    onClick={() => removeWallet(account.id, wallet.address)}
-                    className="p-1 rounded hover:bg-red-50 text-slate-300 hover:text-red-500"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </Card>
+
 
       {/* Add Holding Modal */}
       <Modal open={holdingModal} onClose={() => setHoldingModal(false)} title="Add Holding">
@@ -635,50 +494,6 @@ export default function Portfolio() {
         </div>
       </Modal>
 
-      {/* Add Wallet Modal */}
-      <Modal open={walletModal} onClose={() => setWalletModal(false)} title="Add Crypto Wallet">
-        <div className="space-y-4">
-          <Select
-            label="Account"
-            value={walletAccountId}
-            onChange={v => { setWalletAccountId(v); if (v !== '__new__') setNewAccountName('') }}
-            options={walletAccountOptions}
-          />
-          {walletAccountId === '__new__' && (
-            <div className="p-3 bg-slate-50 rounded-lg">
-              <Input
-                label="Wallet Account Name (optional)"
-                value={newAccountName}
-                onChange={setNewAccountName}
-                placeholder="e.g. Solflare Wallet, Phantom, Ledger"
-              />
-              <p className="text-[10px] text-slate-400 mt-1">Creates a new Crypto Wallet account</p>
-            </div>
-          )}
-          <Select
-            label="Blockchain"
-            value={walletForm.chain}
-            onChange={v => setWalletForm({ ...walletForm, chain: v as WalletChain })}
-            options={CHAIN_OPTIONS}
-          />
-          <Input
-            label="Wallet Address"
-            value={walletForm.address}
-            onChange={v => setWalletForm({ ...walletForm, address: v })}
-            placeholder="0x... or bc1... or ..."
-          />
-          <Input
-            label="Label (optional)"
-            value={walletForm.label}
-            onChange={v => setWalletForm({ ...walletForm, label: v })}
-            placeholder="e.g. Main ETH Wallet"
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setWalletModal(false)}>Cancel</Button>
-            <Button onClick={addWallet}>Add Wallet</Button>
-          </div>
-        </div>
-      </Modal>
     </div>
   )
 }

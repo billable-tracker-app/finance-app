@@ -492,10 +492,15 @@ export default function Chat() {
             id: crypto.randomUUID(),
             name: update.data.name || 'New Liability',
             type: update.data.type || 'other',
+            lender: update.data.lender || '',
             balance: Number(update.data.balance) || 0,
             interestRate: Number(update.data.interestRate) || 0,
             monthlyPayment: Number(update.data.monthlyPayment) || 0,
             originalBalance: Number(update.data.originalBalance) || Number(update.data.balance) || 0,
+            originationDate: update.data.originationDate || '',
+            maturityDate: update.data.maturityDate || '',
+            autopay: update.data.autopay || false,
+            notes: update.data.notes || '',
           },
         })
         break
