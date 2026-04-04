@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { usePriceRefresh } from '../usePriceRefresh'
+import { usePaydayTracker } from '../usePaydayTracker'
 import {
   LayoutDashboard,
   Wallet,
@@ -48,7 +49,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [dismissed, setDismissed] = useState(false)
 
-  // Auto-refresh portfolio prices on startup + every 15 min
+  // Auto-apply missed paydays on startup
+  usePaydayTracker()
+  // Auto-refresh portfolio prices on startup + every 12 hours
   usePriceRefresh()
 
   useEffect(() => {
