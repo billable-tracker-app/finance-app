@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { PieChart as PieChartIcon, ChevronDown, X, Globe } from 'lucide-react'
+import { PieChart as PieChartIcon, ChevronDown, X, Globe, BarChart3 } from 'lucide-react'
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts'
 import { useStore } from '../store'
 import { Card, CardHeader, CardTitle, PageHeader, EmptyState } from '../components/Card'
@@ -361,9 +361,27 @@ export default function Allocation() {
     return { broad, sub, holdings, totalValue } as BreakdownResult
   }, [data.accounts])
 
+  // ── Equities-only breakdown (US Equity + International from all accounts) ──
+  const equitiesBreakdown = useMemo((): BreakdownResult => {
+    const equityBroads = ['US Equity', 'International']
+    const broad = overallBreakdown.broad.filter(b => equityBroads.includes(b.name))
+    const sub = overallBreakdown.sub.filter(s => equityBroads.includes(s.broad))
+    const holdings = overallBreakdown.holdings.filter(h => equityBroads.includes(h.broad))
+    const totalValue = broad.reduce((s, b) => s + b.value, 0)
+    if (totalValue === 0) return { broad: [], sub: [], holdings: [], totalValue: 0 }
+    // Recalculate percentages relative to equities total
+    return {
+      broad: broad.map(b => ({ ...b, pct: (b.value / totalValue) * 100 })),
+      sub: sub.map(s => ({ ...s, pct: (s.value / totalValue) * 100 })),
+      holdings,
+      totalValue,
+    }
+  }, [overallBreakdown])
+
   // ── Per-account breakdown ──
   const selectedBreakdown = useMemo(() => {
     if (selectedAccountId === '__overall__') return overallBreakdown
+    if (selectedAccountId === '__equities__') return equitiesBreakdown
     const acct = data.accounts.find(a => a.id === selectedAccountId)
     if (!acct) return { broad: [], sub: [], holdings: [], totalValue: 0 } as BreakdownResult
     return computeBreakdown(
@@ -371,7 +389,7 @@ export default function Allocation() {
       acct.balance,
       acct.assetAllocation,
     )
-  }, [selectedAccountId, data.accounts, overallBreakdown])
+  }, [selectedAccountId, data.accounts, overallBreakdown, equitiesBreakdown])
 
   // ── Simple overall allocation (for top card) ──
   const overallAllocation = useMemo(() => {
@@ -552,6 +570,17 @@ export default function Allocation() {
             <Globe size={13} />
             All Accounts
           </button>
+          <button
+            onClick={() => setSelectedAccountId('__equities__')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition-all ${
+              selectedAccountId === '__equities__'
+                ? 'bg-brand-600 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <BarChart3 size={13} />
+            Equities
+          </button>
           {data.accounts
             .filter(a => a.balance > 0)
             .sort((a, b) => b.balance - a.balance)
@@ -580,11 +609,15 @@ export default function Allocation() {
             <div className="flex items-center justify-between mb-2">
               <div>
                 <h3 className="text-base font-semibold text-slate-800">
-                  {selectedAccountId === '__overall__' ? 'Total Portfolio Exposure' : selectedAccount?.name}
+                  {selectedAccountId === '__overall__' ? 'Total Portfolio Exposure'
+                    : selectedAccountId === '__equities__' ? 'Equity Exposure'
+                    : selectedAccount?.name}
                 </h3>
                 <p className="text-xs text-slate-400">
                   {selectedAccountId === '__overall__'
                     ? `${formatCurrency(selectedBreakdown.totalValue)} across ${data.accounts.length} accounts`
+                    : selectedAccountId === '__equities__'
+                    ? `${formatCurrency(selectedBreakdown.totalValue)} in stocks across all accounts`
                     : `${ACCOUNT_TYPE_LABELS[selectedAccount!.type]}${selectedAccount!.institution ? ` \u00b7 ${selectedAccount!.institution}` : ''} \u00b7 ${formatCurrency(selectedAccount!.balance)}`
                   }
                 </p>
@@ -609,7 +642,7 @@ export default function Allocation() {
                 {selectedBreakdown.holdings.length > 0 && (
                   <div className="border-t border-slate-100 mt-4 pt-3">
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                      {selectedAccountId === '__overall__' ? 'All Holdings' : 'Holdings'}
+                      {selectedAccountId === '__overall__' ? 'All Holdings' : selectedAccountId === '__equities__' ? 'Equity Holdings' : 'Holdings'}
                     </p>
                     <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
                       {selectedBreakdown.holdings.map((h, i) => (
