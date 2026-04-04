@@ -497,12 +497,22 @@ ipcMain.handle('fetch-wallet-balance', async (_event, address, chain) => {
 const UPDATE_REPO = 'billable-tracker-app/finance-app';
 const CURRENT_VERSION = require('../package.json').version;
 
+function isNewerVersion(latest, current) {
+  const l = latest.split('.').map(Number);
+  const c = current.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((l[i] || 0) > (c[i] || 0)) return true;
+    if ((l[i] || 0) < (c[i] || 0)) return false;
+  }
+  return false;
+}
+
 ipcMain.handle('check-for-updates', async () => {
   try {
     const data = await httpsGet(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`);
     if (!data.tag_name) return null;
     const latest = data.tag_name.replace(/^v/, '');
-    if (latest !== CURRENT_VERSION) {
+    if (isNewerVersion(latest, CURRENT_VERSION)) {
       return {
         currentVersion: CURRENT_VERSION,
         latestVersion: latest,

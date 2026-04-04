@@ -86,6 +86,7 @@ type Action =
   | { type: 'SET_NET_WORTH_HISTORY'; payload: NetWorthEntry[] }
   | { type: 'UPDATE_PROJECTION_SETTINGS'; payload: Partial<AppData['projectionSettings']> }
   | { type: 'UPDATE_PAY_SCHEDULE'; payload: Partial<AppData['paySchedule']> }
+  | { type: 'UPDATE_SPOUSE_PAY_SCHEDULE'; payload: Partial<AppData['spousePaySchedule']> }
   | { type: 'UPDATE_TAX_TRACKER'; payload: Partial<TaxTracker> }
   | { type: 'UPDATE_AI_SETTINGS'; payload: Partial<AISettings> }
   | { type: 'IMPORT_DATA'; payload: AppData }
@@ -124,6 +125,8 @@ function reducer(state: AppData, action: Action): AppData {
       return { ...state, paySchedule: { ...state.paySchedule, ...action.payload } }
     case 'UPDATE_TAX_TRACKER':
       return { ...state, taxTracker: { ...(state.taxTracker || DEFAULT_APP_DATA.taxTracker), ...action.payload } }
+    case 'UPDATE_SPOUSE_PAY_SCHEDULE':
+      return { ...state, spousePaySchedule: { ...(state.spousePaySchedule || DEFAULT_APP_DATA.spousePaySchedule), ...action.payload } }
     case 'UPDATE_AI_SETTINGS':
       return { ...state, aiSettings: { ...(state.aiSettings || DEFAULT_APP_DATA.aiSettings), ...action.payload } }
     case 'IMPORT_DATA':

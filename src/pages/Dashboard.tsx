@@ -20,10 +20,30 @@ export default function Dashboard() {
     return data.incomeYears.find(y => y.year === thisYear)
   }, [data.incomeYears])
 
-  const totalContributions = useMemo(
-    () => data.accounts.reduce((s, a) => s + a.contributions + a.employerMatch, 0),
-    [data.accounts]
-  )
+  const totalContributions = useMemo(() => {
+    let total = 0
+    const paycheckAccountIds = new Set<string>()
+
+    // Your paycheck contributions (source of truth for linked accounts)
+    for (const c of data.paySchedule?.contributions || []) {
+      total += (c.ytdContributions || 0) + (c.ytdEmployerMatch || 0)
+      if (c.accountId) paycheckAccountIds.add(c.accountId)
+    }
+
+    // Spouse paycheck contributions
+    for (const c of (data.spousePaySchedule as any)?.contributions || []) {
+      total += (c.ytdContributions || 0) + (c.ytdEmployerMatch || 0)
+    }
+
+    // Manual contributions from accounts NOT linked to a paycheck (e.g. IRA)
+    for (const a of data.accounts) {
+      if (!paycheckAccountIds.has(a.id) && (a.contributions > 0 || a.employerMatch > 0)) {
+        total += a.contributions + a.employerMatch
+      }
+    }
+
+    return total
+  }, [data.accounts, data.paySchedule, data.spousePaySchedule])
 
   const savingsRate = useMemo(() => {
     if (!currentYearIncome || currentYearIncome.grossIncome === 0) return 0

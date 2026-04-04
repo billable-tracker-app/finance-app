@@ -26,7 +26,7 @@ const NAV_ITEMS = [
   { to: '/income', label: 'Income', icon: DollarSign },
   { to: '/net-worth', label: 'Net Worth', icon: TrendingUp },
   { to: '/projections', label: 'Projections', icon: Calculator },
-  { to: '/tax', label: 'Tax & Limits', icon: Receipt },
+  { to: '/tax', label: 'Tax & Limits', icon: Receipt, badge: 'Beta' },
   { to: '/allocation', label: 'Allocation', icon: PieChart },
   { to: '/portfolio', label: 'Portfolio', icon: LineChart },
   { to: '/debt', label: 'Debt', icon: CreditCard },
@@ -76,7 +76,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 py-3 px-3 space-y-0.5 overflow-y-auto">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ to, label, icon: Icon, badge }: any) => (
             <NavLink
               key={to}
               to={to}
@@ -91,6 +91,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             >
               <Icon size={16} />
               {label}
+              {badge && (
+                <span className="ml-auto text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-600">
+                  {badge}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
